@@ -570,7 +570,9 @@ instance's models from add-ons and game).
   `render_shader_tests.rs` parses and validates the PC's world shaders with naga and fails if
   one declares a storage buffer.
 - **Minimum requirements.** A GL driver without vertex-stage storage should now run hunts. That
-  is not confirmed on the reported hardware; the README's notice stays until it is.
+  was not confirmed on the reported hardware at first. Later check: an older quad-core desktop with a
+  TeraScale-class mobile GPU held 60 fps on the GL path with water reflections and fog on (render
+  distance below the maximum used on newer devices); the README notice is gone.
 
 ## 2026-11-20 — The World stage: hologram carousel and colours (ADV-WORLDS UI)
 
