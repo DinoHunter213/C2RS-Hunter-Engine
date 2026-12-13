@@ -261,8 +261,8 @@ cargo run --release -p c2-pc --features lua -- play GAME --script-mod MY_MOD   #
 `c2-pc hunt GAME/HUNTDAT/AREAS/AREA1.MAP --script-mod MY_MOD` starts a hunt on that map at once, to
 try a mod quickly. On Android, put each script mod's folder in `scripts/`, beside `addons/`. With the
 launcher on the PC, put it in `scripts/` in the data folder (`~/.local/share/c2rs/scripts`,
-`%APPDATA%\c2rs\scripts`): Settings shows whether each loads, and Play runs those that do. Without a
-script mod no Lua runs.
+`%APPDATA%\c2rs\scripts`, `~/Library/Application Support/c2rs/scripts`): Settings shows whether each
+loads, and Play runs those that do. Without a script mod no Lua runs.
 
 - Each mod has its own globals and its own copies of the API tables. There is no `io`; `os` has only
   the clock and dates; `load` takes only text; `require` loads the mod's own files (`"@id/name"`: a
@@ -363,8 +363,10 @@ How C2RS's rules meet the API:
 - `sound.play("x.wav")` finds the file by name in the mod's folder (any subfolder), then in the
   other script mods', then among the game's `HUNTDAT/SOUNDFX`; 8- or 16-bit PCM WAV files. A file
   is read and decoded once, whatever name found it (64 MB of files and of decoded sounds are kept,
-  16 MB each on Android, the oldest go first), and again after a reload. Only a file counts: a
-  folder of that name, or a file over 16 MB, is passed over for the next mod's.
+  16 MB each on Android, the oldest go first; a sound that decodes to more is decoded for each
+  play), and again after a reload. Only a file counts: a folder of that name, or a file over 16 MB,
+  is passed over for the next mod's. Each mod's subfolders are listed once, so a file added there
+  later is found after a reload.
   `sound.ambience` changes the area's ambient loop and its random sounds only.
 - Keys have SDL's names (`A`, `F5`, `Space`, `Return`, `Left Shift`, `Keypad 0`, `Up`). Scripts
   see a key before the game: one a `key` handler cancels, or that a `keys.bind` function takes
