@@ -324,3 +324,54 @@ fn a_creature_handles_metatable_is_out_of_reach() {
     assert_eq!(t.len(), 1, "{t:?}");
     assert!(t[0].starts_with("true false false"), "{t:?}");
 }
+
+#[test]
+fn a_mod_that_fills_the_memory_stops_mods_not_the_game() {
+    // The limit is for all mods together: a mod that keeps what it took
+    // leaves the others none, and the game's own calls into Lua fail too.
+    // They fail as errors, logged; nothing aborts.
+    let t = within(60, || {
+        let s = Scratch::new("memory");
+        let a = s.add_mod(
+            "a",
+            &[(
+                "main.lua",
+                r#"big = {}
+                   print("a full", pcall(function()
+                     for i = 1, 1e9 do big[i] = string.rep("x", 100) .. i end
+                   end))"#,
+            )],
+        );
+        let b = s.add_mod(
+            "b",
+            &[(
+                "main.lua",
+                r#"on("frame", function() print("b frame") end)"#,
+            )],
+        );
+        let mut rt = quick(&s, vec![a, b], 16 << 20, 300);
+        let mut game = Fake::hunt();
+        rt.start(&mut game);
+        for _ in 0..3 {
+            rt.tick(&mut game);
+            rt.frame(&mut game, 0.01);
+        }
+        rt.new_hunt(&mut game, 1);
+        rt.hunt_start(&mut game);
+        rt.key(&mut game, "A", 4, true);
+        let mut ev = TickEvent::Shot { weapon: 0 };
+        rt.hook(&mut game, &mut ev);
+        rt.unload(&mut game);
+        let status = rt.status();
+        let t = texts(&rt.take_lines());
+        drop(rt);
+        (t, status)
+    });
+    let (t, status) = t;
+    assert!(t[0].starts_with("a full false"), "{t:?}");
+    assert!(status[0].1.is_none(), "a caught its error: {status:?}");
+    assert!(
+        status[1].1.as_deref().is_some_and(|e| e.contains("memory")),
+        "{status:?}"
+    );
+}
