@@ -85,6 +85,10 @@ impl Launcher {
         });
         ui.add_space(8.0);
         self.search_dirs_ui(ui);
+        if self.ui.mode == Mode::Full {
+            ui.add_space(8.0);
+            self.script_mods_ui(ui);
+        }
         ui.add_space(8.0);
         self.lan_panel(ui);
         ui.add_space(8.0);
@@ -154,5 +158,48 @@ impl Launcher {
         if changed {
             self.save();
         }
+    }
+
+    /// The script mods Play runs, and whether each loads.
+    pub(super) fn script_mods_ui(&mut self, ui: &mut egui::Ui) {
+        let dir = self.ui.scripts_dir.clone();
+        panel(ui, |ui| {
+            ui.label(RichText::new("Script mods (Lua)").color(theme::section()));
+            help(
+                ui,
+                "Play runs the script mods in this folder with every instance (Play Vanilla \
+                 does not): one folder each, with its main.lua and mod.json. What they print \
+                 goes to the game's log.",
+            );
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(dir.display().to_string()).color(theme::path()));
+                if ui.small_button("Refresh").clicked() {
+                    self.ui.scripts = None;
+                }
+            });
+            let mods = self
+                .ui
+                .scripts
+                .get_or_insert_with(|| crate::scripts::list(&dir));
+            if mods.is_empty() {
+                ui.label(RichText::new("No script mods.").color(theme::dim()));
+            }
+            for m in mods.iter() {
+                ui.horizontal_wrapped(|ui| {
+                    let title = if m.version.is_empty() {
+                        m.name.clone()
+                    } else {
+                        format!("{} {}", m.name, m.version)
+                    };
+                    ui.label(RichText::new(title).color(theme::text()));
+                    match &m.problem {
+                        None => ui.label(RichText::new("loads").color(theme::green())),
+                        Some(why) => ui.label(
+                            RichText::new(format!("does not load: {why}")).color(theme::red()),
+                        ),
+                    };
+                });
+            }
+        });
     }
 }

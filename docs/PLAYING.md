@@ -79,6 +79,11 @@ is the only other tab.
   spawn rules, locked settings), with the same prices and saves; its hover text lists what is left
   out. It is greyed out for an instance that has none. The instance itself is not changed
   ([what is kept](RECIPE-SETTINGS.md)).
+- **Script mods:** **Play** also runs the Lua script mods in `scripts/` in the data folder
+  (`~/.local/share/c2rs/scripts` on Linux, `%APPDATA%\c2rs\scripts` on Windows,
+  `~/Library/Application Support/c2rs/scripts` on macOS), one folder each. **Settings** lists them
+  with their version and whether each loads, or why not. **Play Vanilla** runs none, and neither
+  does **Play in VR**: the VR app has no script mods ([script mods](MODDING.md#script-mods-lua)).
 - After **Import recipe...**, a recipe with enhanced rules lists them, each with **Remove** (taken
   out of the instance) and, for predation and custom flee limits, **Restore defaults** (kept on,
   with the built-in values). Both save the recipe the way **Edit** does, keeping its comments.
@@ -552,5 +557,5 @@ and add `--accept-overlay ID` to use a given folder that differs. The pinned ove
 of any `--overlay` folders, and VR does not start if one cannot be used.
 
 VR does not yet check the base game against the recipe (`--accept-base` has no effect), and loads
-neither add-ons nor standalone games. Apart from the pinned overlays, it reads only the blood and
-death animation locks from a recipe.
+neither add-ons, standalone games nor script mods. Apart from the pinned overlays, it reads only the
+blood and death animation locks from a recipe.

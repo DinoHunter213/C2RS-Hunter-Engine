@@ -36,11 +36,11 @@ pub enum Hook {
         attacker: usize,
         damage: f32,
     },
-    /// Character `attacker` killed character `index`, which had `health`:
-    /// in the herd's step (predation, while nothing hooks
-    /// `creature_damage`), or with a held strike that landed. Heard after
-    /// the step, for the frontend's counts, which count kills and their
-    /// damage here only: nothing to change, and no script event.
+    /// Character `attacker` killed character `index`, which had `health`
+    /// as the strike landed: in the herd's step (predation, while nothing
+    /// hooks `creature_damage`), or with a held strike that landed. Heard
+    /// after the step, for the frontend's counts, which count kills and
+    /// their damage here only: nothing to change, and no script event.
     CreatureKill {
         index: usize,
         attacker: usize,
@@ -141,11 +141,10 @@ impl Hunt {
             if !Predators::can_land(attacker, index, &self.herd.chars) {
                 continue;
             }
-            let health = self.herd.chars[index].health;
             let mut hook = Hook::CreatureDamage {
                 index,
                 attacker,
-                damage: health as f32,
+                damage: self.herd.chars[index].health as f32,
             };
             let cancelled = self.hook(area, &mut hook);
             let damage = match hook {
@@ -159,7 +158,7 @@ impl Hunt {
             // What it did counts once it has landed: a hook may have
             // killed either of them, or turned the attacker away.
             let mut hook = match p.land(attacker, index, chars, species, area, damage) {
-                Landed::Killed => Hook::CreatureKill {
+                Landed::Killed(health) => Hook::CreatureKill {
                     index,
                     attacker,
                     health,

@@ -15,6 +15,8 @@ c2-core = { workspace = true, features = ["lan"] }
 c2-formats = { workspace = true, features = ["lan"] }
 c2-vfs.workspace = true
 c2-mods.workspace = true
+# Script mods' mod.json and checks, as the game reads them (`src/scripts.rs`).
+c2-script = { path = "../c2-script" }
 eframe.workspace = true
 rfd.workspace = true
 serde.workspace = true

@@ -27,14 +27,22 @@ thread_local! {
     static DECODED: RefCell<Decoded> = RefCell::new(Decoded::new(DECODED_BYTES));
 }
 
-/// The most bytes of decoded sounds kept between plays.
-const DECODED_BYTES: usize = 64 << 20;
+/// The most bytes of decoded sounds kept between plays: 64 MB, 16 MB on
+/// Android (why: `CLIP_BYTES` in `hunt_view/script_look.rs`). A sound that
+/// decodes to more (an 8-bit file of 16 MB makes 32 MB) is decoded for each
+/// play and not kept.
+const DECODED_BYTES: usize = if cfg!(target_os = "android") {
+    16 << 20
+} else {
+    64 << 20
+};
 
 /// 16-bit samples, the rate and the channels.
 type Samples = (Arc<[i16]>, u32, u16);
 
 /// Sounds decoded once, by the file's real path (`None`: not a sound this
-/// edition plays), the oldest first out past the byte limit.
+/// edition plays), the oldest first out past the byte limit. A sound larger
+/// than the limit is not kept.
 struct Decoded {
     by_path: HashMap<PathBuf, Option<Samples>>,
     order: VecDeque<PathBuf>,
@@ -59,6 +67,9 @@ impl Decoded {
         }
         let d = decode();
         let size = d.as_ref().map_or(0, |d| d.0.len() * 2);
+        if size > self.limit {
+            return d;
+        }
         while self.bytes + size > self.limit {
             let Some(old) = self.order.pop_front() else {
                 break;
@@ -171,8 +182,12 @@ fn sound(s: Samples, at: Option<[f32; 3]>, volume: f32, radius: f32) -> Sound {
 }
 
 /// Plays a script's sound: the mod's file, or one of the game's by name.
-/// Each file is decoded once.
+/// Each file is decoded once. False when it cannot play, also when the
+/// frame already has its [`FRAME_SOUNDS`] (it is dropped).
 pub(super) fn play_sound(s: &SoundPlay) -> bool {
+    if look::with(|l| l.sounds.len() >= FRAME_SOUNDS) {
+        return false;
+    }
     let decoded = match (&s.path, &s.wav) {
         (Some(path), Some(bytes)) => DECODED.with_borrow_mut(|d| d.get(path, || decode(bytes))),
         (_, Some(bytes)) => decode(bytes),
@@ -192,11 +207,7 @@ pub(super) fn play_sound(s: &SoundPlay) -> bool {
         [x, p[1] as f32, z]
     });
     let snd = sound(d, at, s.volume as f32, s.radius as f32);
-    look::with(|l| {
-        if l.sounds.len() < FRAME_SOUNDS {
-            l.sounds.push(snd);
-        }
-    });
+    look::with(|l| l.sounds.push(snd));
     true
 }
 
@@ -670,11 +681,14 @@ mod tests {
             volume: 1.0,
             radius: 1000.0,
         };
+        let mut played = 0;
         for _ in 0..100_000 {
             strike(s);
             thunder(s);
-            assert!(play_sound(&play));
+            played += usize::from(play_sound(&play));
         }
+        // The sounds past the frame's limit are dropped, and say so.
+        assert_eq!(played, FRAME_SOUNDS);
         let lens = look::with(|l| {
             let lens = (l.bolts.len(), l.thunder.len(), l.sounds.len());
             l.bolts.clear();
@@ -709,5 +723,12 @@ mod tests {
         }
         assert_eq!((d.by_path.len(), d.bytes), (2, 80));
         assert!(!d.by_path.contains_key(Path::new("/mods/a/0.wav")));
+        // One larger than the limit is decoded but not kept, and the others
+        // stay.
+        let big = PathBuf::from("/mods/a/big.wav");
+        let bytes = wav(&[9; 51]);
+        assert_eq!(d.get(&big, || decode(&bytes)).map(|s| s.0.len()), Some(51));
+        assert_eq!((d.by_path.len(), d.bytes), (2, 80));
+        assert!(!d.by_path.contains_key(&big));
     }
 }

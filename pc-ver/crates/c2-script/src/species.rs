@@ -6,7 +6,7 @@ use mlua::{Lua, MetaMethod, UserData, UserDataMethods, Value};
 use crate::color;
 use crate::host::{KillCamera, SpeciesChange, SpeciesInfo};
 use crate::runtime::script_error;
-use crate::world::{resolve, shared, show, within, MAP_SIZE, MAX_HEALTH, MAX_SCALE};
+use crate::world::{finite_field, resolve, shared, show, within, MAP_SIZE, MAX_HEALTH, MAX_SCALE};
 
 /// The farthest a kill camera's height or distance goes (units).
 const CAMERA_MAX: f64 = 20_000.0;
@@ -308,13 +308,10 @@ impl UserData for SpeciesRef {
                                 water_depth: 0.0,
                             });
                             // Units, as far as the camera goes from the
-                            // body.
+                            // body; finite numbers only, as for `c.skid`.
                             let get = |k: &str, d: f64| -> mlua::Result<f64> {
-                                Ok(within(
-                                    t.get::<Option<f64>>(k)?.unwrap_or(d),
-                                    0.0,
-                                    CAMERA_MAX,
-                                ))
+                                let v = finite_field(lua, t, "species.killCamera", k)?;
+                                Ok(v.unwrap_or(d).clamp(0.0, CAMERA_MAX))
                             };
                             let (height, distance) =
                                 (get("height", was.height)?, get("distance", was.distance)?);

@@ -31,7 +31,7 @@ emulators and no Wine. "Audit" is `tools/regression_audit.py` with the steps of
 | Hunt end | `cargo test -p c2-pc a_hunts_end_in_both_looks -- --ignored` (`pc-ver`, `C2_ORIGINAL_DIR`) | Carnivores 2, GPU | No | No |
 | Hunt view GPU suite | `cargo test -p c2-pc hunt_view:: -- --ignored` (`pc-ver`, `C2_ORIGINAL_DIR`; includes hidden HUD and a made-up phone kit) | Carnivores 2, GPU; the phone-kit test links the game's files, so it runs on Unix only | No | No |
 | Phone menus over a PC game | `cargo test -p c2-pc phone_ui_tests -- --ignored` (`pc-ver`, `C2_ORIGINAL_DIR` for the whole-menu test; the blank-cell one needs only a GPU) | made-up kit, Carnivores 2, GPU, symlinks | No | No |
-| Script API conformance on a real game | `cargo run --release -p c2-pc --features lua -- script-test crates/c2-script/conformance/core_basics GAME`, and `core_hunt` and `core_hunt_info` with `--hunt` (`pc-ver`) | A game install as `GAME`; the `lua` feature | No; CI runs all three with `--synthetic` | No |
+| Script API conformance on a real game | `cargo run --release -p c2-pc --features lua -- script-test crates/c2-script/conformance/core_basics GAME`, and `core_hunt`, `core_hunt_info` and `core_weather` with `--hunt`, and `core_misc` (`pc-ver`) | A game install as `GAME`; the `lua` feature | No; CI runs all five with `--synthetic` | No |
 | Menu parity | `c2-regress menu-parity` | Game data, GPU | No | No |
 | Pack check and memory plan | `c2-cook --check PACK`, `--plan PACK` | A cooked pack | No | No |
 | Predation bench | `c2-parity predation`; `android-ver/bench-predation.sh` | Game data; adb and the NDK for Android | No | No |

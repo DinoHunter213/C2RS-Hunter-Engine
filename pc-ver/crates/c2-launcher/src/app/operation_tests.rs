@@ -25,6 +25,11 @@ pub(super) fn launcher() -> Launcher {
             apk_ui_for: None,
             storage: Default::default(),
             lan: Default::default(),
+            scripts: None,
+            // Not the real one, which may hold the tester's script mods, and
+            // never made, so no stray folder is read either.
+            scripts_dir: std::env::temp_dir()
+                .join(format!("c2-launcher-no-scripts-{}", std::process::id())),
         },
         job: Default::default(),
     }
@@ -403,6 +408,32 @@ mod play_vanilla {
     }
 
     #[test]
+    fn play_runs_the_script_mods_that_load_and_play_vanilla_runs_none() {
+        let t = crate::publish::tests::Temp::new();
+        let good = t.0.join("scripts").join("good");
+        std::fs::create_dir_all(&good).unwrap();
+        std::fs::write(good.join("main.lua"), "print('hi')").unwrap();
+        let mut app = launcher();
+        app.ui.scripts_dir = t.0.join("scripts");
+        let script_mods = |args: Vec<String>| -> Vec<String> {
+            args.windows(2)
+                .filter(|w| w[0] == "--script-mod")
+                .map(|w| w[1].clone())
+                .collect()
+        };
+        let good = vec![good.display().to_string()];
+        // A plain setup, then an instance.
+        assert_eq!(script_mods(app.game_args(false)), good, "Play");
+        assert!(!app.game_args(true).contains(&"--script-mod".into()));
+        let path = instance(&t);
+        using(&mut app, &path);
+        assert_eq!(script_mods(app.game_args(false)), good, "Play");
+        let vanilla = app.game_args(true);
+        assert!(vanilla.contains(&"--classic".into()), "{vanilla:?}");
+        assert!(!vanilla.contains(&"--script-mod".into()), "{vanilla:?}");
+    }
+
+    #[test]
     fn the_button_is_enabled_only_for_an_instance_with_advanced_rules() {
         let plain = Recipe::parse("[recipe]\nid = 'p'\n[settings.balance]\nstart = 5\n").unwrap();
         assert!(advanced_summary(&plain).is_empty());
@@ -485,4 +516,30 @@ mod play_vanilla {
         assert!(app.cfg.dhc_recommended.is_empty());
         assert!(!app.busy());
     }
+}
+
+#[test]
+fn settings_lay_out_the_script_mods_as_last_read() {
+    use crate::scripts::ScriptEntry;
+    let mut app = launcher();
+    let entry = |name: &str, version: &str, problem: Option<&str>| ScriptEntry {
+        dir: PathBuf::from(name),
+        name: name.into(),
+        version: version.into(),
+        problem: problem.map(str::to_string),
+    };
+    let mods = vec![
+        entry("a", "1.0", None),
+        entry(
+            "b",
+            "",
+            Some("needs script API 2; this game has script API 1"),
+        ),
+    ];
+    app.ui.scripts = Some(mods.clone());
+    let ctx = egui::Context::default();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.script_mods_ui(ui));
+    out.textures_delta.clear();
+    // Not read again each frame.
+    assert_eq!(app.ui.scripts, Some(mods));
 }

@@ -802,6 +802,12 @@ impl Runtime {
         self.event(host, name, |_| Ok(()));
     }
 
+    /// Tests: how many mod folders `sound` listed.
+    #[cfg(test)]
+    pub(crate) fn sound_walks(&self) -> usize {
+        self.sh.sounds.borrow().walks
+    }
+
     fn event(
         &mut self,
         host: &mut dyn Host,
