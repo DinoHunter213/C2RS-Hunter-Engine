@@ -65,7 +65,8 @@ pub(crate) fn start(lua: &Lua, sh: &Rc<Shared>) {
 }
 
 /// Why mod `m` cannot run ([`crate::manifest::problem`], as the launcher
-/// judges it): a mod it requires does not load when it stopped.
+/// judges it): a required mod counts as not loading once it has stopped
+/// (`failed` is set).
 fn problem(sh: &Shared, m: usize) -> Option<String> {
     let mods = sh.mods.borrow();
     let infos: Vec<&ScriptMod> = mods.iter().map(|s| &s.info).collect();

@@ -26,8 +26,10 @@ pub(super) fn launcher() -> Launcher {
             storage: Default::default(),
             lan: Default::default(),
             scripts: None,
-            // Not the real one, which may hold the tester's script mods.
-            scripts_dir: "missing-scripts".into(),
+            // Not the real one, which may hold the tester's script mods, and
+            // never made, so no stray folder is read either.
+            scripts_dir: std::env::temp_dir()
+                .join(format!("c2-launcher-no-scripts-{}", std::process::id())),
         },
         job: Default::default(),
     }

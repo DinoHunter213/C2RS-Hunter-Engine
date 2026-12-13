@@ -126,7 +126,8 @@ fn a_folder_of_mods_is_judged_as_the_game_starts_them() {
     assert!(problem(1).contains("script API 2"), "{}", problem(1));
     assert!(found[2].info.is_none() && problem(2).contains("mod.json"));
     assert_eq!(problem(3), "needs the mod b-newer, which does not load");
-    assert_eq!(problem(4), "needs the mod c-broken, which is missing");
+    // c-broken is there but does not read: it does not load, it is not missing.
+    assert_eq!(problem(4), "needs the mod c-broken, which does not load");
     assert_eq!(found[5].problem, None);
     assert_eq!(problem(6), "another mod has the id f_twin");
     // The ones that read are what `find` gives the game on Android.

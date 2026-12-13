@@ -237,12 +237,22 @@ pub fn scan(dir: &Path) -> Vec<Scanned> {
         .filter_map(|(_, m)| m.as_ref().ok().cloned())
         .collect();
     let mut problems = problems(&mods).into_iter();
+    // Folders that do not read: one named like a required mod is that mod,
+    // which does not load, not a missing one (the game never sees it).
+    let unread: Vec<String> = read
+        .iter()
+        .filter(|(_, m)| m.is_err())
+        .filter_map(|(d, _)| Some(d.file_name()?.to_string_lossy().into_owned()))
+        .collect();
     read.into_iter()
         .map(|(dir, m)| match m {
             Ok(m) => Scanned {
                 dir,
+                problem: problems
+                    .next()
+                    .flatten()
+                    .map(|why| unread_dep(&m, &unread, why)),
                 info: Some(m),
-                problem: problems.next().flatten(),
             },
             Err(e) => Scanned {
                 dir,
@@ -251,6 +261,19 @@ pub fn scan(dir: &Path) -> Vec<Scanned> {
             },
         })
         .collect()
+}
+
+/// `why`, with "which is missing" made "which does not load" when the
+/// required mod's folder is among `unread` (it is there but does not read).
+fn unread_dep(m: &ScriptMod, unread: &[String], why: String) -> String {
+    for dep in &m.requires {
+        if why == format!("needs the mod {dep}, which is missing")
+            && unread.iter().any(|u| u == dep)
+        {
+            return format!("needs the mod {dep}, which does not load");
+        }
+    }
+    why
 }
 
 /// Why each of `mods`, given to the game in this order, does not load
