@@ -209,6 +209,17 @@ local function rethrow(ok, ...)
   return ok, ...
 end
 
+-- An xpcall handler does not run once the watchdog's time is up: Lua calls
+-- it for the watchdog's error with its hooks off, so a handler that loops
+-- could not be stopped. The error goes on as it is.
+local function guarded(h)
+  if type(h) ~= "function" then return h end
+  return function(e)
+    if expired() then return e end
+    return h(e)
+  end
+end
+
 local rawpcall, rawxpcall, rawresume = pcall, xpcall, coroutine.resume
 
 for k, f in next, S do string[k] = f end
@@ -221,6 +232,6 @@ return {
   class = class,
   inspect = inspect,
   pcall = function(f, ...) return rethrow(rawpcall(f, ...)) end,
-  xpcall = function(f, h, ...) return rethrow(rawxpcall(f, h, ...)) end,
+  xpcall = function(f, h, ...) return rethrow(rawxpcall(f, guarded(h), ...)) end,
   resume = function(co, ...) return rethrow(rawresume(co, ...)) end,
 }

@@ -170,6 +170,10 @@ fn run_main(lua: &Lua, sh: &Shared, m: usize, env: Table) {
             return;
         }
     };
+    if has_close_variable(&code) {
+        sh.fail(m, &format!("{main}: {NO_CLOSE}"));
+        return;
+    }
     let f = lua
         .load(code)
         .set_name(format!("@{main}"))
@@ -208,6 +212,9 @@ fn load(lua: &Lua, sh: &Rc<Shared>, m: usize) -> mlua::Result<Function> {
             let Value::String(text) = text else {
                 return Ok((Value::Nil, Some("load: only text is accepted".to_string())));
             };
+            if has_close_variable(&text.as_bytes()) {
+                return Ok((Value::Nil, Some(format!("load: {NO_CLOSE}"))));
+            }
             let env = match env {
                 Some(e) => e,
                 None => own_env(&sh, m)?,
@@ -286,6 +293,9 @@ fn require(lua: &Lua, sh: &Rc<Shared>, m: usize) -> mlua::Result<Function> {
             ));
         };
         let code = std::fs::read(file).map_err(|e| script_error(lua, format!("{path}: {e}")))?;
+        if has_close_variable(&code) {
+            return Err(script_error(lua, format!("{path}: {NO_CLOSE}")));
+        }
         let chunk = if owner == m {
             format!("@{path}")
         } else {
@@ -322,4 +332,141 @@ fn collectgarbage(lua: &Lua) -> mlua::Result<Function> {
             )),
         },
     )
+}
+
+/// Why a chunk with a to-be-closed variable is refused.
+const NO_CLOSE: &str = "<close> variables are not allowed in script mods";
+
+/// Whether Lua code declares a to-be-closed variable (`local x <close> =
+/// ...`). Its `__close` runs while an error unwinds, and when the error is
+/// the watchdog's (or the variable is in a coroutine the watchdog stopped),
+/// Lua runs it with its hooks still off, where nothing stops a loop. Only
+/// such variables run `__close`, so a mod without them cannot hang the game
+/// that way. Strings and comments are skipped; `<const>` is allowed.
+fn has_close_variable(src: &[u8]) -> bool {
+    #[derive(PartialEq)]
+    enum Tok<'a> {
+        Name(&'a [u8]),
+        Punct(u8),
+        Other,
+    }
+    // `[[`, `[==[` ...: the number of `=`, if a long bracket opens at `i`.
+    let long_open = |i: usize| -> Option<usize> {
+        let n = src[i + 1..].iter().take_while(|&&c| c == b'=').count();
+        (src.get(i + 1 + n) == Some(&b'[')).then_some(n)
+    };
+    // Past the long bracket of level `n` whose body starts at `i`.
+    let long_end = |mut i: usize, n: usize| -> usize {
+        while i < src.len() {
+            if src[i] == b']'
+                && src[i + 1..].iter().take(n).all(|&c| c == b'=')
+                && src.get(i + 1 + n) == Some(&b']')
+            {
+                return i + n + 2;
+            }
+            i += 1;
+        }
+        src.len()
+    };
+    let mut toks = Vec::new();
+    let mut i = 0;
+    while i < src.len() {
+        let c = src[i];
+        if c.is_ascii_whitespace() {
+            i += 1;
+        } else if src[i..].starts_with(b"--") {
+            i += 2;
+            match (src.get(i) == Some(&b'[')).then(|| long_open(i)).flatten() {
+                Some(n) => i = long_end(i + n + 2, n),
+                None => {
+                    while i < src.len() && src[i] != b'\n' {
+                        i += 1;
+                    }
+                }
+            }
+        } else if c == b'"' || c == b'\'' {
+            i += 1;
+            while i < src.len() && src[i] != c && src[i] != b'\n' {
+                i += if src[i] == b'\\' { 2 } else { 1 };
+            }
+            i += 1;
+            toks.push(Tok::Other);
+        } else if c == b'[' && long_open(i).is_some() {
+            let n = long_open(i).unwrap_or(0);
+            i = long_end(i + n + 2, n);
+            toks.push(Tok::Other);
+        } else if c.is_ascii_alphabetic() || c == b'_' {
+            let start = i;
+            while i < src.len() && (src[i].is_ascii_alphanumeric() || src[i] == b'_') {
+                i += 1;
+            }
+            toks.push(Tok::Name(&src[start..i]));
+        } else if c.is_ascii_digit() {
+            while i < src.len() && (src[i].is_ascii_alphanumeric() || src[i] == b'.') {
+                i += 1;
+            }
+            toks.push(Tok::Other);
+        } else {
+            // `<=`, `<<`, `>=`, `>>` are not the brackets of an attribute.
+            let two = src
+                .get(i + 1)
+                .is_some_and(|&d| matches!((c, d), (b'<' | b'>', b'=' | b'<' | b'>')));
+            toks.push(if two { Tok::Other } else { Tok::Punct(c) });
+            i += if two { 2 } else { 1 };
+        }
+    }
+    // `local NAME [<attr>] {, NAME [<attr>]}`
+    let mut k = 0;
+    while k < toks.len() {
+        if toks[k] == Tok::Name(b"local") && toks.get(k + 1) != Some(&Tok::Name(b"function")) {
+            k += 1;
+            while matches!(toks.get(k), Some(Tok::Name(_))) {
+                k += 1;
+                if toks.get(k) == Some(&Tok::Punct(b'<')) {
+                    if toks.get(k + 1) == Some(&Tok::Name(b"close"))
+                        && toks.get(k + 2) == Some(&Tok::Punct(b'>'))
+                    {
+                        return true;
+                    }
+                    k += 3;
+                }
+                if toks.get(k) != Some(&Tok::Punct(b',')) {
+                    break;
+                }
+                k += 1;
+            }
+        } else {
+            k += 1;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_variables_are_found_and_nothing_else() {
+        for src in [
+            "local x <close> = f()",
+            "local a, b <const>, c<close> = 1, 2, f()",
+            "do\n  local\n  x\n  <\n  close\n  > = f()\nend",
+            "local s = '<close>' local x <close> = f()",
+        ] {
+            assert!(has_close_variable(src.as_bytes()), "{src}");
+        }
+        for src in [
+            "local x <const> = 1",
+            "local s = 'local x <close> = f()'",
+            "local s = [==[ local x <close> = f() ]==]",
+            "-- local x <close> = f()\nlocal y = 1",
+            "--[[ local x <close> = f() ]] local y = 1",
+            "local close = 1 print(a < close, close > b, a <close> b)",
+            "local function close() end local x = a <= close",
+            "local s = \"a\\\"local x <close>\"",
+        ] {
+            assert!(!has_close_variable(src.as_bytes()), "{src}");
+        }
+    }
 }

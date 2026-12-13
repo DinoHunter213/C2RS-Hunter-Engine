@@ -9,6 +9,7 @@ use std::time::Duration;
 use crate::host::*;
 use crate::{Config, Line, Runtime, ScriptMod};
 
+mod hardening;
 mod hunt;
 mod look;
 mod mods;
