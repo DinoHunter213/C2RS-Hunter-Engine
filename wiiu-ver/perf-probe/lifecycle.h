@@ -1,3 +1,7 @@
+/* Set by the build (-DC2_BUILD_ID); host tests build without it. */
+#ifndef C2_BUILD_ID
+#define C2_BUILD_ID "unknown"
+#endif
 /* Poll ProcUI without allowing WHBProcIsRunning to shut it down before the
  * session has released its resources. Never return a drawable frame while the
  * application is releasing foreground or in the background. */
