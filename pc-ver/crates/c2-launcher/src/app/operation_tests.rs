@@ -26,6 +26,8 @@ pub(super) fn launcher() -> Launcher {
             storage: Default::default(),
             lan: Default::default(),
             scripts: None,
+            // Not the real one, which may hold the tester's script mods.
+            scripts_dir: "missing-scripts".into(),
         },
         job: Default::default(),
     }
@@ -401,6 +403,32 @@ mod play_vanilla {
         // No instance in use: no `--classic` for a plain setup.
         app.cfg.recipe = None;
         assert!(!app.game_args(true).iter().any(|a| a == "--classic"));
+    }
+
+    #[test]
+    fn play_runs_the_script_mods_that_load_and_play_vanilla_runs_none() {
+        let t = crate::publish::tests::Temp::new();
+        let good = t.0.join("scripts").join("good");
+        std::fs::create_dir_all(&good).unwrap();
+        std::fs::write(good.join("main.lua"), "print('hi')").unwrap();
+        let mut app = launcher();
+        app.ui.scripts_dir = t.0.join("scripts");
+        let script_mods = |args: Vec<String>| -> Vec<String> {
+            args.windows(2)
+                .filter(|w| w[0] == "--script-mod")
+                .map(|w| w[1].clone())
+                .collect()
+        };
+        let good = vec![good.display().to_string()];
+        // A plain setup, then an instance.
+        assert_eq!(script_mods(app.game_args(false)), good, "Play");
+        assert!(!app.game_args(true).contains(&"--script-mod".into()));
+        let path = instance(&t);
+        using(&mut app, &path);
+        assert_eq!(script_mods(app.game_args(false)), good, "Play");
+        let vanilla = app.game_args(true);
+        assert!(vanilla.contains(&"--classic".into()), "{vanilla:?}");
+        assert!(!vanilla.contains(&"--script-mod".into()), "{vanilla:?}");
     }
 
     #[test]

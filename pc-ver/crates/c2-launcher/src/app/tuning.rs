@@ -190,7 +190,7 @@ impl Launcher {
             args.push("--classic".into());
         }
         if !classic {
-            args.extend(crate::scripts::play_args(&crate::scripts::dir()));
+            args.extend(crate::scripts::play_args(&self.ui.scripts_dir));
         }
         args
     }

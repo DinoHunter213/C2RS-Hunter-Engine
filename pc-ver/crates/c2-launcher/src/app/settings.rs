@@ -162,7 +162,7 @@ impl Launcher {
 
     /// The script mods Play runs, and whether each loads.
     pub(super) fn script_mods_ui(&mut self, ui: &mut egui::Ui) {
-        let dir = crate::scripts::dir();
+        let dir = self.ui.scripts_dir.clone();
         panel(ui, |ui| {
             ui.label(RichText::new("Script mods (Lua)").color(theme::section()));
             help(
