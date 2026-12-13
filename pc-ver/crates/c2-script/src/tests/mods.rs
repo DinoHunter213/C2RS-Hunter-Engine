@@ -79,6 +79,94 @@ fn mod_ids_are_safe_file_names() {
 }
 
 #[test]
+fn a_folder_of_mods_is_judged_as_the_game_starts_them() {
+    use crate::manifest::{find, scan};
+    let s = Scratch::new("scan");
+    let needs = |dep: &str| format!(r#"{{"requires": ["{dep}"]}}"#);
+    s.add_mod("a", &[("main.lua", "")]);
+    s.add_mod(
+        "b-newer",
+        &[("mod.json", r#"{"api": {"script": 2}}"#), ("main.lua", "")],
+    );
+    let broken = s.0.join("mods/c-broken");
+    std::fs::create_dir_all(&broken).unwrap();
+    std::fs::write(broken.join("mod.json"), "{").unwrap();
+    std::fs::write(broken.join("main.lua"), "").unwrap();
+    s.add_mod(
+        "d-needs-b",
+        &[("mod.json", &needs("b-newer")), ("main.lua", "")],
+    );
+    s.add_mod(
+        "e-needs-c",
+        &[("mod.json", &needs("c-broken")), ("main.lua", "")],
+    );
+    // Two folders, one id.
+    s.add_mod("f twin", &[("main.lua", "")]);
+    s.add_mod("f_twin", &[("main.lua", "")]);
+    std::fs::create_dir_all(s.0.join("mods/.hidden")).unwrap();
+    let found = scan(&s.0.join("mods"));
+    let folders: Vec<_> = found
+        .iter()
+        .map(|m| m.dir.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        folders,
+        [
+            "a",
+            "b-newer",
+            "c-broken",
+            "d-needs-b",
+            "e-needs-c",
+            "f twin",
+            "f_twin"
+        ]
+    );
+    let problem = |i: usize| found[i].problem.clone().unwrap_or_default();
+    assert_eq!(found[0].problem, None);
+    assert!(problem(1).contains("script API 2"), "{}", problem(1));
+    assert!(found[2].info.is_none() && problem(2).contains("mod.json"));
+    assert_eq!(problem(3), "needs the mod b-newer, which does not load");
+    assert_eq!(problem(4), "needs the mod c-broken, which is missing");
+    assert_eq!(found[5].problem, None);
+    assert_eq!(problem(6), "another mod has the id f_twin");
+    // The ones that read are what `find` gives the game on Android.
+    let read: Vec<_> = found
+        .iter()
+        .filter(|m| m.info.is_some())
+        .map(|m| m.dir.clone())
+        .collect();
+    assert_eq!(find(&s.0.join("mods")), read);
+}
+
+#[test]
+fn the_scan_and_the_game_agree_when_requires_reorders_the_mods() {
+    // `Twin` comes first by name but requires `twin`, so `twin` starts
+    // first. The two ids are one where file names ignore case: `twin` loads
+    // and `Twin` does not.
+    let s = Scratch::new("scan-order");
+    let base = s.add_mod("base", &[("main.lua", "")]);
+    let upper = ScriptMod {
+        id: "Twin".into(),
+        requires: vec!["twin".into()],
+        ..base.clone()
+    };
+    let lower = ScriptMod {
+        id: "twin".into(),
+        ..base
+    };
+    let mods = vec![upper, lower];
+    let twin = "another mod has the id Twin".to_string();
+    assert_eq!(crate::manifest::problems(&mods), [Some(twin.clone()), None]);
+    // The game, in load order, the same.
+    let mut rt = runtime(&s, mods);
+    rt.start(&mut Fake::default());
+    assert_eq!(
+        rt.status(),
+        [("twin".to_string(), None), ("Twin".to_string(), Some(twin))]
+    );
+}
+
+#[test]
 fn the_data_folder_has_limits() {
     let s = Scratch::new("quota");
     let m = s.add_mod(

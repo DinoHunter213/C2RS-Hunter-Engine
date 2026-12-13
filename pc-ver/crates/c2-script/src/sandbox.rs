@@ -11,6 +11,7 @@ use mlua::chunk::ChunkMode;
 use mlua::{Function, Lua, Table, Value, Variadic};
 
 use crate::runtime::{describe, script_error, Shared};
+use crate::ScriptMod;
 
 /// Base functions a mod gets as they are.
 const BASE: &[&str] = &[
@@ -63,29 +64,12 @@ pub(crate) fn start(lua: &Lua, sh: &Rc<Shared>) {
     }
 }
 
-/// Why mod `m` cannot run: an API it lacks, or a required mod that is
-/// missing or stopped.
+/// Why mod `m` cannot run ([`crate::manifest::problem`], as the launcher
+/// judges it): a mod it requires does not load when it stopped.
 fn problem(sh: &Shared, m: usize) -> Option<String> {
     let mods = sh.mods.borrow();
-    let info = &mods.get(m)?.info;
-    if let Some(why) = info.unsupported() {
-        return Some(why);
-    }
-    // One folder on Windows and macOS, whose file names ignore case.
-    let id = info.id.to_lowercase();
-    if mods[..m].iter().any(|s| s.info.id.to_lowercase() == id) {
-        return Some(format!("another mod has the id {}", info.id));
-    }
-    for dep in &info.requires {
-        match mods.iter().find(|s| &s.info.id == dep) {
-            None => return Some(format!("needs the mod {dep}, which is not enabled")),
-            Some(s) if s.failed.is_some() => {
-                return Some(format!("needs the mod {dep}, which failed"))
-            }
-            Some(_) => {}
-        }
-    }
-    None
+    let infos: Vec<&ScriptMod> = mods.iter().map(|s| &s.info).collect();
+    crate::manifest::problem(&infos, m, |j| mods[j].failed.is_some())
 }
 
 /// The prelude's table (`prelude.lua`).

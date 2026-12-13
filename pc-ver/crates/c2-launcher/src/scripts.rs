@@ -1,12 +1,10 @@
 //! Script mods (Lua): the `scripts` folder in the data folder, beside the
-//! add-ons the launcher installs, one folder a mod, as the Android app keeps
-//! them. Settings lists them with whether the game loads each (read with
-//! `c2-script`'s own reader and checks), and Play runs those that load
-//! (`c2-pc play --script-mod`).
+//! add-ons the launcher installs, one folder a mod. Settings lists them
+//! with whether the game loads each (`c2-script`'s `manifest::scan`, the
+//! game's own reader and checks, in its load order), and Play runs those
+//! that load (`c2-pc play --script-mod`).
 
 use std::path::{Path, PathBuf};
-
-use c2_script::ScriptMod;
 
 /// One folder in `scripts`, as Settings shows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,89 +24,32 @@ pub fn dir() -> PathBuf {
 }
 
 /// The folders in `dir` by name (not those starting with `.`), and whether
-/// the game loads each: its `mod.json` and main file read, it asks for no
-/// newer API than the game's, no mod before it has its id, and the mods it
+/// the game loads each, as `c2-script`'s `manifest::scan` judges them: its
+/// `mod.json` and main file read, it asks for no newer API than the
+/// game's, no mod before it in load order has its id, and the mods it
 /// requires load.
 pub fn list(dir: &Path) -> Vec<ScriptEntry> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut dirs: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| !n.to_string_lossy().starts_with('.'))
-        })
-        .collect();
-    dirs.sort();
-    let mods: Vec<Result<ScriptMod, String>> = dirs
-        .iter()
-        .map(|d| {
-            // Its errors start with the folder, which Settings shows above.
-            ScriptMod::read(d).map_err(|e| {
-                let e = e.to_string();
-                let at = format!("{}: ", d.display());
-                e.strip_prefix(&at).map_or(e.clone(), str::to_string)
-            })
-        })
-        .collect();
-    let mut problems: Vec<Option<String>> = mods
-        .iter()
-        .enumerate()
-        .map(|(i, m)| match m {
-            Err(e) => Some(e.clone()),
-            Ok(m) => m.unsupported().or_else(|| {
-                let id = m.id.to_lowercase();
-                mods[..i]
-                    .iter()
-                    .flatten()
-                    .any(|o| o.id.to_lowercase() == id)
-                    .then(|| format!("another mod has the id {}", m.id))
-            }),
-        })
-        .collect();
-    // A mod that requires one that does not load does not load either.
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (i, m) in mods.iter().enumerate() {
-            let Ok(m) = m else { continue };
-            if problems[i].is_some() {
-                continue;
-            }
-            for dep in &m.requires {
-                let at = mods
-                    .iter()
-                    .position(|o| o.as_ref().is_ok_and(|o| &o.id == dep));
-                let why = match at {
-                    None => format!("needs the mod {dep}, which is not in the folder"),
-                    Some(j) if problems[j].is_some() => {
-                        format!("needs the mod {dep}, which does not load")
-                    }
-                    Some(_) => continue,
-                };
-                problems[i] = Some(why);
-                changed = true;
-                break;
-            }
-        }
-    }
-    dirs.into_iter()
-        .zip(mods)
-        .zip(problems)
-        .map(|((dir, m), problem)| {
-            let folder = dir
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let (name, version) = match m {
-                Ok(m) => (m.name, m.version),
-                Err(_) => (folder, String::new()),
+    c2_script::manifest::scan(dir)
+        .into_iter()
+        .map(|m| {
+            // A read error starts with the folder, which Settings shows
+            // above it.
+            let at = format!("{}: ", m.dir.display());
+            let problem = m
+                .problem
+                .map(|e| e.strip_prefix(&at).map_or(e.clone(), str::to_string));
+            let (name, version) = match m.info {
+                Some(i) => (i.name, i.version),
+                None => (
+                    m.dir
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    String::new(),
+                ),
             };
             ScriptEntry {
-                dir,
+                dir: m.dir,
                 name,
                 version,
                 problem,
@@ -195,7 +136,7 @@ mod tests {
             problem(6),
             "needs the mod f-needs-newer, which does not load"
         );
-        assert_eq!(problem(7), "needs the mod x, which is not in the folder");
+        assert_eq!(problem(7), "needs the mod x, which is missing");
         assert_eq!((l[8].name.as_str(), &l[8].problem), ("i-no-json", &None));
         // Play runs the three that load, by folder.
         let args = play_args(root);
