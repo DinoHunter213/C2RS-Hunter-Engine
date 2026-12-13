@@ -352,7 +352,8 @@ How C2RS's rules meet the API:
   and `targetSpeed` are where it is), and `world.wind.locked` lasts for the hunt.
 - A tick takes at most 4 strikes (`weather.strike` returns nil for more) and 256 thunders on
   their way; a frame draws at most 16 new bolts and plays at most 16 thunders and 64 script
-  sounds, and only while the game has a free voice (16 sounds at once, as in the original).
+  sounds (`sound.play` and `sound.playAt` return false for the rest), and only while the game
+  has a free voice (16 sounds at once, as in the original).
 - `hud` knows the HD edition's parts (`menu`, `health`, `ammo`, `credits`, `compass`, `trophy`,
   `survive`, `evacuation`, `keyhints`, `binoculars`) and C2RS's own (`wind`, `map`, `call`,
   `crosshair`, `breath`, `kill`, `hardcore`, `touch`, `lights`); `hud.elements()` lists them.

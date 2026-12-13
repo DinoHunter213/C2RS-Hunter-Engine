@@ -171,8 +171,12 @@ fn sound(s: Samples, at: Option<[f32; 3]>, volume: f32, radius: f32) -> Sound {
 }
 
 /// Plays a script's sound: the mod's file, or one of the game's by name.
-/// Each file is decoded once.
+/// Each file is decoded once. False when it cannot play, also when the
+/// frame already has its [`FRAME_SOUNDS`] (it is dropped).
 pub(super) fn play_sound(s: &SoundPlay) -> bool {
+    if look::with(|l| l.sounds.len() >= FRAME_SOUNDS) {
+        return false;
+    }
     let decoded = match (&s.path, &s.wav) {
         (Some(path), Some(bytes)) => DECODED.with_borrow_mut(|d| d.get(path, || decode(bytes))),
         (_, Some(bytes)) => decode(bytes),
@@ -192,11 +196,7 @@ pub(super) fn play_sound(s: &SoundPlay) -> bool {
         [x, p[1] as f32, z]
     });
     let snd = sound(d, at, s.volume as f32, s.radius as f32);
-    look::with(|l| {
-        if l.sounds.len() < FRAME_SOUNDS {
-            l.sounds.push(snd);
-        }
-    });
+    look::with(|l| l.sounds.push(snd));
     true
 }
 
@@ -670,11 +670,14 @@ mod tests {
             volume: 1.0,
             radius: 1000.0,
         };
+        let mut played = 0;
         for _ in 0..100_000 {
             strike(s);
             thunder(s);
-            assert!(play_sound(&play));
+            played += usize::from(play_sound(&play));
         }
+        // The sounds past the frame's limit are dropped, and say so.
+        assert_eq!(played, FRAME_SOUNDS);
         let lens = look::with(|l| {
             let lens = (l.bolts.len(), l.thunder.len(), l.sounds.len());
             l.bolts.clear();
