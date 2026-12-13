@@ -104,6 +104,10 @@ fn json(lua: &Lua) -> mlua::Result<Table> {
     t.raw_set(
         "decode",
         lua.create_function(|lua, text: mlua::LuaString| {
+            // Its values take several times the text, outside Lua's memory.
+            if text.as_bytes().len() > crate::json::MAX_TEXT {
+                return Ok((Value::Nil, Some(crate::json::TOO_LARGE.to_string())));
+            }
             match crate::json::parse(&text.to_string_lossy()) {
                 Ok(v) => Ok((crate::json::to_lua(lua, &v)?, None)),
                 Err(e) => Ok((Value::Nil, Some(e))),
@@ -360,8 +364,13 @@ fn mod_table(lua: &Lua, sh: &Rc<Shared>, m: usize) -> mlua::Result<Table> {
     t.raw_set(
         "save",
         lua.create_function(move |lua, v: Value| {
-            let text = crate::json::encode(&v, true)
-                .map_err(|e| script_error(lua, format!("mod.save: {e}")))?;
+            let text = match crate::json::encode(&v, true) {
+                Ok(text) => text,
+                Err(e) if e == crate::json::TOO_LARGE => {
+                    return Ok((None, Some("mod.save: larger than 16 MB".to_string())));
+                }
+                Err(e) => return Err(script_error(lua, format!("mod.save: {e}"))),
+            };
             if text.len() > MAX_FILE {
                 return Ok((None, Some("mod.save: larger than 16 MB".to_string())));
             }

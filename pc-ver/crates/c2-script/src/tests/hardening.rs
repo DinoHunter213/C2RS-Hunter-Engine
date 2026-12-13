@@ -182,3 +182,32 @@ fn the_game_reads_event_tables_and_the_mod_table_raw() {
     );
     assert_eq!(t, ["ready"]);
 }
+
+#[test]
+fn json_text_is_bounded() {
+    // The game's own watchdog: writing 16 MB takes a while in a debug build.
+    let t = run_with(
+        "json",
+        r#"-- 25 tables, each holding the one before twice: 33 million values.
+           local t = "leaf"
+           for i = 1, 25 do t = {t, t} end
+           print(pcall(json.encode, t))
+           print(mod.save(t))
+           -- Shared tables that fit are written.
+           local s = "leaf"
+           for i = 1, 5 do s = {s, s} end
+           print(#json.encode(s))
+           print(json.decode(string.rep(" ", (16 << 20) + 1)))"#,
+        &[],
+        30_000,
+        |_, _| {},
+    );
+    assert_eq!(t.len(), 4, "{t:?}");
+    assert!(
+        t[0].starts_with("false") && t[0].contains("json.encode: larger than 16 MB"),
+        "{t:?}"
+    );
+    assert_eq!(t[1], "nil mod.save: larger than 16 MB");
+    assert_eq!(t[2], "285");
+    assert_eq!(t[3], "nil larger than 16 MB");
+}

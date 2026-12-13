@@ -8,6 +8,15 @@ use serde_json::{Map, Number, Value};
 /// Deepest nesting `encode` follows (deeper is taken for a cycle).
 const MAX_DEPTH: usize = 128;
 
+/// The most JSON text a script's value may give, and a script may give to
+/// read: 16 MB, as a mod's files. The depth limit alone does not bound it:
+/// a table that holds another twice, 25 times over, is 25 small tables but
+/// 33 million values to write, all of it outside Lua's memory.
+pub const MAX_TEXT: usize = 16 << 20;
+
+/// The error of a value whose text would pass [`MAX_TEXT`].
+pub const TOO_LARGE: &str = "larger than 16 MB";
+
 /// Reads JSON text, allowing comments and trailing commas.
 pub fn parse(text: &str) -> Result<Value, String> {
     serde_json::from_str(&strict(text)).map_err(|e| e.to_string())
@@ -124,12 +133,29 @@ pub fn to_lua(lua: &Lua, v: &Value) -> mlua::Result<LuaValue> {
 
 /// A Lua value as JSON. A table whose keys are exactly 1..n is an array
 /// (an empty table too); any other table is an object with its keys as
-/// text. Functions, userdata, NaN and cycles cannot be written.
+/// text. Functions, userdata, NaN and cycles cannot be written, nor a value
+/// whose text would pass [`MAX_TEXT`].
 pub fn from_lua(v: &LuaValue) -> Result<Value, String> {
-    value(v, 0)
+    let mut left = MAX_TEXT;
+    value(v, 0, &mut left)
 }
 
-fn value(v: &LuaValue, depth: usize) -> Result<Value, String> {
+/// Takes `n` bytes of the text left to write (`left`).
+fn spend(left: &mut usize, n: usize) -> Result<(), String> {
+    *left = left.checked_sub(n).ok_or(TOO_LARGE)?;
+    Ok(())
+}
+
+fn value(v: &LuaValue, depth: usize, left: &mut usize) -> Result<Value, String> {
+    // At least the bytes its text takes (a number's at most).
+    spend(
+        left,
+        match v {
+            LuaValue::String(s) => s.as_bytes().len() + 2,
+            LuaValue::Table(_) => 2,
+            _ => 24,
+        },
+    )?;
     Ok(match v {
         LuaValue::Nil => Value::Null,
         LuaValue::Boolean(b) => Value::Bool(*b),
@@ -142,13 +168,13 @@ fn value(v: &LuaValue, depth: usize) -> Result<Value, String> {
             if depth >= MAX_DEPTH {
                 return Err("tables nested too deep (or a table inside itself)".into());
             }
-            table(t, depth + 1)?
+            table(t, depth + 1, left)?
         }
         other => return Err(format!("cannot write a {} as JSON", other.type_name())),
     })
 }
 
-fn table(t: &Table, depth: usize) -> Result<Value, String> {
+fn table(t: &Table, depth: usize, left: &mut usize) -> Result<Value, String> {
     let mut entries: Vec<(LuaValue, LuaValue)> = Vec::new();
     for pair in t.pairs::<LuaValue, LuaValue>() {
         entries.push(pair.map_err(|e| e.to_string())?);
@@ -165,7 +191,7 @@ fn table(t: &Table, depth: usize) -> Result<Value, String> {
         });
         return entries
             .iter()
-            .map(|(_, v)| value(v, depth))
+            .map(|(_, v)| value(v, depth, left))
             .collect::<Result<Vec<_>, _>>()
             .map(Value::Array);
     }
@@ -178,7 +204,8 @@ fn table(t: &Table, depth: usize) -> Result<Value, String> {
             LuaValue::Boolean(b) => b.to_string(),
             other => return Err(format!("cannot write a {} key as JSON", other.type_name())),
         };
-        keyed.push((key, value(v, depth)?));
+        spend(left, key.len() + 3)?;
+        keyed.push((key, value(v, depth, left)?));
     }
     keyed.sort_by(|a, b| a.0.cmp(&b.0));
     let mut map = Map::new();
