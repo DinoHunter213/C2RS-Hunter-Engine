@@ -60,6 +60,11 @@ pub const DATA_FILES: usize = 1000;
 /// Printed lines kept for the game to collect, at most.
 const MAX_LINES: usize = 10_000;
 
+/// The longest line kept of what a mod prints (or of an error that stops
+/// it), in bytes; the rest is cut. Lines are kept outside Lua's memory, so
+/// without it a mod printing a long string in a loop could take gigabytes.
+pub(crate) const MAX_LINE: usize = 4096;
+
 /// Where and how scripts run.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -231,6 +236,15 @@ impl Shared {
     }
 
     pub(crate) fn print(&self, m: usize, text: String, error: bool) {
+        let total = text.len();
+        self.print_cut(m, text, total, error);
+    }
+
+    /// [`Self::print`] of a line that was `total` bytes long before it was
+    /// cut (`text` may hold only its start): at most [`MAX_LINE`] bytes are
+    /// kept, and how many more there were.
+    pub(crate) fn print_cut(&self, m: usize, text: String, total: usize, error: bool) {
+        let text = cut(text, MAX_LINE, total);
         let mut lines = self.lines.borrow_mut();
         if lines.len() >= MAX_LINES {
             lines.remove(0);
@@ -274,6 +288,8 @@ impl Shared {
 
     /// Stops mod `m`: its listeners and timers are dropped.
     pub(crate) fn fail(&self, m: usize, why: &str) {
+        // Room for the rest of the line.
+        let why = &cut(why.to_string(), MAX_LINE - 64, why.len());
         if let Some(slot) = self.mods.borrow_mut().get_mut(m) {
             if slot.failed.is_some() {
                 return;
@@ -417,6 +433,20 @@ impl Shared {
             }
         }
     }
+}
+
+/// `text` cut to `max` bytes where a character starts, saying how many
+/// more of its `total` there were (it may be cut short already).
+fn cut(mut text: String, max: usize, total: usize) -> String {
+    if total > max || text.len() > max {
+        let mut end = max.min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push_str(&format!(" ... ({} bytes more)", total.saturating_sub(end)));
+    }
+    text
 }
 
 /// Seconds as whole milliseconds of game time (at least 0).

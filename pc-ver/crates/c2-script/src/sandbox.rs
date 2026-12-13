@@ -10,7 +10,7 @@ use std::rc::Rc;
 use mlua::chunk::ChunkMode;
 use mlua::{Function, Lua, Table, Value, Variadic};
 
-use crate::runtime::{describe, script_error, Shared};
+use crate::runtime::{describe, script_error, Shared, MAX_LINE};
 use crate::ScriptMod;
 
 /// Base functions a mod gets as they are.
@@ -188,16 +188,28 @@ fn run_main(lua: &Lua, sh: &Shared, m: usize, env: Table) {
 }
 
 /// `print`: one line, the values as `tostring` gives them, separated by
-/// spaces.
+/// spaces. Only the start that is kept is copied ([`MAX_LINE`]).
 fn print(lua: &Lua, sh: &Rc<Shared>, m: usize) -> mlua::Result<Function> {
     let sh = Rc::clone(sh);
     let tostring: Function = lua.globals().raw_get("tostring")?;
     lua.create_function(move |_, args: Variadic<Value>| {
-        let mut parts = Vec::with_capacity(args.len());
-        for v in args {
-            parts.push(tostring.call::<mlua::LuaString>(v)?.to_string_lossy());
+        let mut line: Vec<u8> = Vec::new();
+        let mut total = 0;
+        for (i, v) in args.into_iter().enumerate() {
+            let s = tostring.call::<mlua::LuaString>(v)?;
+            let bytes = s.as_bytes();
+            let part: &[u8] = &bytes;
+            let sep: &[u8] = if i > 0 { b" " } else { b"" };
+            total += sep.len() + part.len();
+            for b in [sep, part] {
+                // A few bytes past the limit, so the cut can find where a
+                // character starts.
+                let room = (MAX_LINE + 4).saturating_sub(line.len());
+                line.extend_from_slice(&b[..b.len().min(room)]);
+            }
         }
-        sh.print(m, parts.join(" "), false);
+        let text = String::from_utf8_lossy(&line).into_owned();
+        sh.print_cut(m, text, total, false);
         Ok(())
     })
 }

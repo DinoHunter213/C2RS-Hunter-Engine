@@ -3,6 +3,7 @@
 //! hang fails the test instead of stopping the run.
 
 use super::*;
+use crate::runtime::MAX_LINE;
 use std::sync::mpsc;
 
 /// What `f` returns, or a failure once `secs` have passed.
@@ -210,4 +211,41 @@ fn json_text_is_bounded() {
     assert_eq!(t[1], "nil mod.save: larger than 16 MB");
     assert_eq!(t[2], "285");
     assert_eq!(t[3], "nil larger than 16 MB");
+}
+
+#[test]
+fn a_printed_line_is_cut() {
+    let t = run_quick(
+        "print",
+        r#"local s = string.rep("x", 1 << 20)
+           for i = 1, 50 do print(s) end
+           local many = {}
+           for i = 1, 100 do many[i] = s end
+           print(table.unpack(many))
+           print(string.rep("\u{e9}", 3000))
+           error(string.rep("y", 1 << 20))"#,
+        |_, _| {},
+    );
+    assert_eq!(t.len(), 53, "{}", t.len());
+    let more = (1 << 20) - MAX_LINE;
+    for line in &t[..50] {
+        assert_eq!(
+            line.len(),
+            MAX_LINE + format!(" ... ({more} bytes more)").len()
+        );
+    }
+    let all = 100 * (1 << 20) + 99;
+    assert!(
+        t[50].ends_with(&format!(" ... ({} bytes more)", all - MAX_LINE)),
+        "{}",
+        &t[50][MAX_LINE..]
+    );
+    // Cut where a character starts.
+    assert!(t[51].starts_with("\u{e9}\u{e9}") && t[51].ends_with("(1904 bytes more)"));
+    assert!(
+        t[52].starts_with("error: main.lua:7: yyy"),
+        "{}",
+        &t[52][..40]
+    );
+    assert!(t[52].ends_with("bytes more) (the mod is stopped)") && t[52].len() < MAX_LINE);
 }
