@@ -1311,6 +1311,31 @@ fn a_sound_file_is_read_once_whatever_name_finds_it() {
 }
 
 #[test]
+fn a_folder_or_a_large_file_in_one_mod_does_not_hide_anothers_sound() {
+    let s = Scratch::new("sound-find");
+    let main = r#"
+        on("hunt_start", function() print(sound.play("x.wav"), sound.play("big.wav")) end)
+    "#;
+    let a = s.add_mod("a", &[("main.lua", main)]);
+    let wav = "RIFF....WAVE";
+    let b = s.add_mod("b", &[("main.lua", ""), ("x.wav", wav), ("big.wav", wav)]);
+    // Mod a, which plays them, has a folder x.wav and a big.wav past the
+    // limit of 16 MB.
+    std::fs::create_dir_all(a.dir.join("x.wav")).unwrap();
+    let big = std::fs::File::create(a.dir.join("big.wav")).unwrap();
+    big.set_len((16 << 20) + 1).unwrap();
+    let dir = std::fs::canonicalize(&b.dir).unwrap();
+    let mut rt = runtime(&s, vec![a, b]);
+    let mut game = Fake::hunt();
+    rt.start(&mut game);
+    rt.new_hunt(&mut game, 1);
+    rt.hunt_start(&mut game);
+    assert_eq!(texts(&rt.take_lines()), ["true true"]);
+    let paths: Vec<_> = game.sounds.iter().map(|p| p.path.clone()).collect();
+    assert_eq!(paths, [Some(dir.join("x.wav")), Some(dir.join("big.wav"))]);
+}
+
+#[test]
 fn a_loop_of_strikes_stays_bounded() {
     // 100,000 strikes, 1,000 a tick for 100 ticks, 3 km away: their
     // thunder comes 8.75 seconds later.

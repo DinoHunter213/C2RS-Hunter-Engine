@@ -125,14 +125,21 @@ impl Shared {
 }
 
 /// `name` in the folder `dir`, its real path: the path itself, or a file
-/// of that name in any subfolder.
+/// of that name in any subfolder. Only a file that can be read counts (no
+/// folder, nothing over [`MAX_FILE`]), so such a one in a mod does not hide
+/// the sound in another.
 fn find(dir: &Path, name: &str) -> Option<PathBuf> {
-    crate::paths::existing(dir, name).or_else(|| {
-        crate::paths::list_all(dir)
-            .into_iter()
-            .find(|p| p.rsplit('/').next() == Some(name))
-            .and_then(|p| crate::paths::existing(dir, &p))
-    })
+    let usable =
+        |p: &PathBuf| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
+    crate::paths::existing(dir, name)
+        .filter(usable)
+        .or_else(|| {
+            crate::paths::list_all(dir)
+                .into_iter()
+                .filter(|p| p.rsplit('/').next() == Some(name))
+                .filter_map(|p| crate::paths::existing(dir, &p))
+                .find(usable)
+        })
 }
 
 fn is_wav(name: &str) -> bool {
@@ -256,6 +263,25 @@ mod tests {
         assert!(
             c.files.contains_key(&dir.join("4.wav")) && c.files.contains_key(&dir.join("3.wav"))
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_or_a_file_too_large_is_not_the_sound() {
+        let dir = std::env::temp_dir().join(format!("c2-script-sound-find-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("x.wav")).unwrap();
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let big = std::fs::File::create(dir.join("big.wav")).unwrap();
+        big.set_len(MAX_FILE + 1).unwrap();
+        assert_eq!(find(&dir, "x.wav"), None);
+        assert_eq!(find(&dir, "big.wav"), None);
+        // One of that name in a subfolder is found past them.
+        std::fs::write(dir.join("sub/x.wav"), b"RIFF").unwrap();
+        std::fs::write(dir.join("sub/big.wav"), b"RIFF").unwrap();
+        let real = std::fs::canonicalize(&dir).unwrap();
+        assert_eq!(find(&dir, "x.wav"), Some(real.join("sub/x.wav")));
+        assert_eq!(find(&dir, "big.wav"), Some(real.join("sub/big.wav")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
