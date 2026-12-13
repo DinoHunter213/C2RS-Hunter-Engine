@@ -19,7 +19,7 @@ pub(crate) fn install(lua: &Lua, sh: &Rc<Shared>, m: usize, env: &Table) -> mlua
     env.raw_set("events", events(lua, sh, m, on)?)?;
     env.raw_set("timer", timer(lua, sh, m)?)?;
     env.raw_set("json", json(lua)?)?;
-    env.raw_set("mods", mods(lua, sh)?)?;
+    env.raw_set("mods", mods(lua, sh, m)?)?;
     env.raw_set("game", game(lua, sh)?)?;
     let api = mod_table(lua, sh, m)?;
     env.raw_set("mod", &api)?;
@@ -125,7 +125,7 @@ fn json(lua: &Lua) -> mlua::Result<Table> {
     Ok(t)
 }
 
-fn mods(lua: &Lua, sh: &Rc<Shared>) -> mlua::Result<Table> {
+fn mods(lua: &Lua, sh: &Rc<Shared>, m: usize) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     let s = Rc::clone(sh);
     t.raw_set(
@@ -183,7 +183,17 @@ fn mods(lua: &Lua, sh: &Rc<Shared>) -> mlua::Result<Table> {
     t.raw_set(
         "reload",
         lua.create_function(move |_, ()| {
-            s.reload.set(true);
+            // While the mods load, a reload would load them again, which
+            // would ask again: every frame, without end.
+            if s.loading.get() {
+                s.print(
+                    m,
+                    "mods.reload() is ignored while the mods load".into(),
+                    false,
+                );
+            } else {
+                s.reload.set(true);
+            }
             Ok(())
         })?,
     )?;

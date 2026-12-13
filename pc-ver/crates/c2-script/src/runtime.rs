@@ -164,6 +164,8 @@ pub(crate) struct Shared {
     pub(crate) deadline: Cell<Option<Instant>>,
     pub(crate) depth: Cell<u32>,
     pub(crate) reload: Cell<bool>,
+    /// The mods' main files and `mods_loaded` are running.
+    pub(crate) loading: Cell<bool>,
     /// The frame event's `dt`, for `game.dt()` outside it.
     pub(crate) bridge: Bridge,
     /// The hunt's seed, for the weather's random strikes.
@@ -534,6 +536,7 @@ impl Runtime {
             deadline: Cell::new(None),
             depth: Cell::new(0),
             reload: Cell::new(false),
+            loading: Cell::new(false),
             bridge: Bridge::default(),
             hunt_seed: Cell::new(0),
             weather: RefCell::default(),
@@ -629,8 +632,10 @@ impl Runtime {
         }
         self.started = true;
         let r = self.enter(host, |lua, sh| {
+            sh.loading.set(true);
             crate::sandbox::start(lua, sh);
             emit_new(lua, sh, "mods_loaded", |_| Ok(()));
+            sh.loading.set(false);
         });
         self.report(r);
     }

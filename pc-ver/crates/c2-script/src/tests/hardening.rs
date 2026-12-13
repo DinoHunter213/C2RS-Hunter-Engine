@@ -375,3 +375,35 @@ fn a_mod_that_fills_the_memory_stops_mods_not_the_game() {
         "{status:?}"
     );
 }
+
+#[test]
+fn mods_reload_is_ignored_while_the_mods_load() {
+    let reloads = |main: &'static str| {
+        within(30, move || {
+            let s = Scratch::new("reload");
+            let m = s.add_mod("a", &[("main.lua", main)]);
+            let mut rt = quick(&s, vec![m], MEMORY_LIMIT_TEST, 300);
+            let mut game = Fake::hunt();
+            rt.start(&mut game);
+            let mut n = 0;
+            for _ in 0..10 {
+                rt.frame(&mut game, 0.01);
+                if rt.reload_requested() {
+                    n += 1;
+                    rt.reload(&mut game).unwrap();
+                }
+            }
+            (n, texts(&rt.take_lines()))
+        })
+    };
+    // Asked while loading, it would load them again every frame.
+    let (n, t) = reloads("mods.reload()");
+    assert_eq!(n, 0);
+    assert_eq!(t, ["mods.reload() is ignored while the mods load"]);
+    let (n, _) = reloads(r#"on("mods_loaded", function() mods.reload() end)"#);
+    assert_eq!(n, 0);
+    // Later it reloads at the next frame (here every frame: each new load
+    // asks again, as this mod is written to).
+    let (n, _) = reloads(r#"on("frame", function() mods.reload() end)"#);
+    assert_eq!(n, 10);
+}
