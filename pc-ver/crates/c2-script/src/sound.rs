@@ -19,8 +19,14 @@ use crate::world::{within, MAP_SIZE};
 /// The largest sound file read (as `mod.read`'s limit).
 const MAX_FILE: u64 = 16 << 20;
 
-/// The most bytes of sound files kept between plays.
-const CACHE_BYTES: usize = 64 << 20;
+/// The most bytes of sound files kept between plays: 64 MB, 16 MB on
+/// Android, where the game has less memory to spare (one file of the
+/// largest size still fits).
+const CACHE_BYTES: usize = if cfg!(target_os = "android") {
+    16 << 20
+} else {
+    64 << 20
+};
 
 /// The most names kept with the file they found; then they are looked up
 /// again.

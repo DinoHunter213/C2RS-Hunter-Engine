@@ -361,8 +361,8 @@ How C2RS's rules meet the API:
 - `sound.play("x.wav")` finds the file by name in the mod's folder (any subfolder), then in the
   other script mods', then among the game's `HUNTDAT/SOUNDFX`; 8- or 16-bit PCM WAV files. A file
   is read and decoded once, whatever name found it (64 MB of files and of decoded sounds are kept,
-  the oldest go first), and again after a reload. Only a file counts: a folder of that name, or a
-  file over 16 MB, is passed over for the next mod's.
+  16 MB each on Android, the oldest go first), and again after a reload. Only a file counts: a
+  folder of that name, or a file over 16 MB, is passed over for the next mod's.
   `sound.ambience` changes the area's ambient loop and its random sounds only.
 - Keys have SDL's names (`A`, `F5`, `Space`, `Return`, `Left Shift`, `Keypad 0`, `Up`). Scripts
   see a key before the game: one a `key` handler cancels, or that a `keys.bind` function takes

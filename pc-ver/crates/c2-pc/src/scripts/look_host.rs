@@ -27,8 +27,13 @@ thread_local! {
     static DECODED: RefCell<Decoded> = RefCell::new(Decoded::new(DECODED_BYTES));
 }
 
-/// The most bytes of decoded sounds kept between plays.
-const DECODED_BYTES: usize = 64 << 20;
+/// The most bytes of decoded sounds kept between plays: 64 MB, 16 MB on
+/// Android (why: `CLIP_BYTES` in `hunt_view/script_look.rs`).
+const DECODED_BYTES: usize = if cfg!(target_os = "android") {
+    16 << 20
+} else {
+    64 << 20
+};
 
 /// 16-bit samples, the rate and the channels.
 type Samples = (Arc<[i16]>, u32, u16);
