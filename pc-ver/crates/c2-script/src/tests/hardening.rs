@@ -249,3 +249,78 @@ fn a_printed_line_is_cut() {
     );
     assert!(t[52].ends_with("bytes more) (the mod is stopped)") && t[52].len() < MAX_LINE);
 }
+
+#[test]
+fn a_mod_cannot_stop_another_mods_listeners_and_timers() {
+    let t = within(30, || {
+        let s = Scratch::new("tamper");
+        let a = s.add_mod(
+            "a",
+            &[(
+                "main.lua",
+                r#"on("frame", function() print("a frame") end)
+                   timer.every(0.01, function() print("a timer") end)
+                   local own = on("frame", function() end)
+                   print("a own", events.off(own))"#,
+            )],
+        );
+        let b = s.add_mod(
+            "b",
+            &[(
+                "main.lua",
+                r#"local n = 0
+                   for i = 1, 100 do
+                     if events.off(i) then n = n + 1 end
+                     if timer.cancel(i) then n = n + 1 end
+                   end
+                   print("b stopped", n)
+                   print(pcall(events.emit, "hit", {}))
+                   print(getmetatable(world.weather), getmetatable(world.wind), getmetatable(""))"#,
+            )],
+        );
+        let mut rt = quick(&s, vec![a, b], MEMORY_LIMIT_TEST, 300);
+        let mut game = Fake::hunt();
+        rt.start(&mut game);
+        rt.tick(&mut game);
+        rt.frame(&mut game, 0.01);
+        texts(&rt.take_lines())
+    });
+    assert_eq!(t[0], "a own true");
+    assert_eq!(t[1], "b stopped 0");
+    assert!(
+        t[2].starts_with("false") && t[2].contains("\"hit\" is the game's own event"),
+        "{t:?}"
+    );
+    assert_eq!(t[3], "false false false");
+    assert_eq!(&t[4..], ["a timer", "a frame"]);
+}
+
+#[test]
+fn a_creature_handles_metatable_is_out_of_reach() {
+    let t = within(30, || {
+        let s = Scratch::new("handle-mt");
+        let m = s.add_mod(
+            "a",
+            &[(
+                "main.lua",
+                r#"on("hunt_start", function()
+                     local c = world.byId(1)
+                     print(c ~= nil, getmetatable(c), pcall(setmetatable, c, {}))
+                   end)"#,
+            )],
+        );
+        let mut rt = quick(&s, vec![m], MEMORY_LIMIT_TEST, 300);
+        let mut game = Fake::hunt();
+        game.creatures.push(CreatureInfo {
+            id: 1,
+            alive: true,
+            ..Default::default()
+        });
+        rt.start(&mut game);
+        rt.new_hunt(&mut game, 1);
+        rt.hunt_start(&mut game);
+        texts(&rt.take_lines())
+    });
+    assert_eq!(t.len(), 1, "{t:?}");
+    assert!(t[0].starts_with("true false false"), "{t:?}");
+}

@@ -46,12 +46,20 @@ fn events(lua: &Lua, sh: &Rc<Shared>, m: usize, on: Function) -> mlua::Result<Ta
     let s = Rc::clone(sh);
     t.raw_set(
         "off",
-        lua.create_function(move |_, id: i64| Ok(s.unlisten(id)))?,
+        lua.create_function(move |_, id: i64| Ok(s.unlisten(m, id)))?,
     )?;
     let s = Rc::clone(sh);
     t.raw_set(
         "emit",
         lua.create_function(move |lua, (event, data): (String, Option<Table>)| {
+            // The game's own events come from the game only: a mod cannot
+            // make others hear a hit, a kill or a hunt that did not happen.
+            if crate::runtime::EVENTS.contains(&event.as_str()) {
+                return Err(script_error(
+                    lua,
+                    format!("events.emit: {event:?} is the game's own event"),
+                ));
+            }
             let e = match data {
                 Some(d) => d,
                 None => lua.create_table()?,
@@ -82,7 +90,7 @@ fn timer(lua: &Lua, sh: &Rc<Shared>, m: usize) -> mlua::Result<Table> {
     let s = Rc::clone(sh);
     t.raw_set(
         "cancel",
-        lua.create_function(move |_, id: i64| Ok(s.cancel_timer(id)))?,
+        lua.create_function(move |_, id: i64| Ok(s.cancel_timer(m, id)))?,
     )?;
     let s = Rc::clone(sh);
     t.raw_set(

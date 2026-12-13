@@ -329,11 +329,12 @@ impl Shared {
         id
     }
 
-    pub(crate) fn unlisten(&self, id: i64) -> bool {
+    /// Stops listener `id` of mod `owner` (another mod's stays).
+    pub(crate) fn unlisten(&self, owner: usize, id: i64) -> bool {
         let mut found = false;
         for list in self.listeners.borrow_mut().values_mut() {
             let before = list.len();
-            list.retain(|l| l.id != id);
+            list.retain(|l| l.id != id || l.owner != owner);
             found |= list.len() != before;
         }
         found
@@ -371,7 +372,7 @@ impl Shared {
                 continue;
             }
             if once {
-                self.unlisten(id);
+                self.unlisten(owner, id);
             }
             self.call(owner, &func, e.clone());
         }
@@ -395,10 +396,11 @@ impl Shared {
         id
     }
 
-    pub(crate) fn cancel_timer(&self, id: i64) -> bool {
+    /// Stops timer `id` of mod `owner` (another mod's runs on).
+    pub(crate) fn cancel_timer(&self, owner: usize, id: i64) -> bool {
         let mut timers = self.timers.borrow_mut();
         let before = timers.len();
-        timers.retain(|t| t.id != id);
+        timers.retain(|t| t.id != id || t.owner != owner);
         timers.len() != before
     }
 
@@ -429,7 +431,7 @@ impl Shared {
                 fire
             };
             if self.call(owner, &func, id).is_none() && every.is_some() {
-                self.cancel_timer(id);
+                self.cancel_timer(owner, id);
             }
         }
     }
