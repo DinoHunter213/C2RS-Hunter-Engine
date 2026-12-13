@@ -19,6 +19,8 @@
   need the renderer or the AI (tints, the follow camera, a creature's own speed and senses, tame creatures, script
   control, jumps, roars, bites, species speeds and calls, `world.trace`, `world.frozen` ...). The conformance tests
   `core_weather` and `core_misc` run in CI.
+- Launcher: Settings lists the Lua script mods in `scripts/` in the data folder, with their version and whether
+  each loads, and Play runs those that do.
 
 ## 0.10.1 — 2026-12-11
 
