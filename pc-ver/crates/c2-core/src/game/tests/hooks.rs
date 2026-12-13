@@ -340,3 +340,51 @@ fn a_held_bite_short_of_a_kill_is_heard_with_the_damage_it_did() {
     );
     assert_eq!(h.herd.chars[2].health, health - 3);
 }
+
+/// Hooks whose `creature_damage` handler leaves the victim 2 health.
+struct WoundsTheVictim(Rc<RefCell<Vec<Hook>>>);
+
+impl Hooks for WoundsTheVictim {
+    fn wants(&self, _: &str) -> bool {
+        true
+    }
+
+    fn run(&mut self, hunt: &mut Hunt, _: &Area, hook: &mut Hook) -> bool {
+        self.0.borrow_mut().push(*hook);
+        if let Hook::CreatureDamage { index, .. } = *hook {
+            hunt.herd.chars[index].health = 2;
+        }
+        false
+    }
+}
+
+#[test]
+fn a_held_kill_is_heard_with_the_health_the_victim_had_as_it_landed() {
+    use crate::dino::predation::Goal;
+    let (area, mut h, _) = predation_hunt();
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    h.hooks = Some(Box::new(WoundsTheVictim(Rc::clone(&heard))));
+    let health = h.herd.chars[2].health;
+    assert!(health > 2);
+    h.herd.chars[0].predation.goal = Goal::Hunt(2);
+    h.herd.predation.as_deref_mut().unwrap().held = Some(vec![(0, 2)]);
+    h.land_strikes(&area);
+    // The bite still kills, and the kill counts the 2 health it took, not
+    // the health from before the handler ran.
+    assert_eq!(
+        *heard.borrow(),
+        [
+            Hook::CreatureDamage {
+                index: 2,
+                attacker: 0,
+                damage: health as f32
+            },
+            Hook::CreatureKill {
+                index: 2,
+                attacker: 0,
+                health: 2
+            }
+        ]
+    );
+    assert_eq!(h.herd.chars[2].health, 0);
+}

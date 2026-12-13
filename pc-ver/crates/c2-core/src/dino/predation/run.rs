@@ -675,9 +675,10 @@ impl Predators {
         if !Self::can_land(i, j, chars) {
             return Landed::Missed;
         }
-        if damage.is_some_and(|d| d >= chars[j].health) {
+        let health = chars[j].health;
+        if damage.is_some_and(|d| d >= health) {
             self.strike(i, j, chars, species, area);
-            return Landed::Killed;
+            return Landed::Killed(health);
         }
         let hurt = damage.map_or(0, |d| d.max(0));
         chars[j].health -= hurt;
@@ -699,8 +700,9 @@ pub enum Landed {
     /// It took this much of the victim's health (0 when a hook called it
     /// off), not all of it.
     Hurt(i32),
-    /// It killed.
-    Killed,
+    /// It killed a victim that had this much health as it landed (a hook
+    /// may have changed it since the strike was held).
+    Killed(i32),
 }
 
 /// How close predator `x` must be for character `i` to run from it: any

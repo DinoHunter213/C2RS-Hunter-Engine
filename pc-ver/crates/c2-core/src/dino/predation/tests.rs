@@ -519,7 +519,7 @@ fn a_strike_held_for_the_hooks_lands_as_they_say() {
     h.chars[0].predation.goal = Goal::Hunt(1);
     let full = h.chars[1].health;
     let kill = p.land(0, 1, &mut h.chars, &h.species, &area, Some(full));
-    assert_eq!(kill, Landed::Killed);
+    assert_eq!(kill, Landed::Killed(full));
     assert_eq!(h.chars[1].health, 0);
     // Its victim dead: the next one misses.
     h.chars[0].predation.goal = Goal::Hunt(1);
