@@ -10933,3 +10933,34 @@ The fourth and last part of script API 1 in C2RS: the six notes from the review 
 - **Script mods in the launcher:** they go in `scripts/` in the launcher's data folder, beside the add-ons it installs, one folder each (on Android the game reads the app's `files/scripts/`, not the data folder). Only `scripts::dir()` decides where that folder is; the launcher's view keeps it in a field, so a test can give it a folder of its own. Settings lists each mod with its name, version and whether the game loads it, or why not (its `mod.json` or main file does not read, it asks for a newer API, a mod before it in load order has its id, or a mod it requires is missing or does not load); errors while a mod runs show only in the game's log. The launcher reads them with `c2-script`'s `manifest::scan`, so it links `c2-script`, and Lua with it. Play passes `--script-mod` for each mod that loads; Play Vanilla and the VR app run none. A `c2-pc` built without the `lua` feature refuses `--script-mod`, so with script mods in that folder Play needs a release build (they all have it) or `--features lua`.
 - **One scan for the launcher and the game** (the review of this part): `manifest::scan`, next to `manifest::find`, reads each folder of a folder of mods and judges the ones that read in load order with `manifest::problem`, the check the game itself makes as it starts each mod. The launcher's first list had its own copy of the checks and ran the duplicate id check in folder order, so the two could disagree when `requires` puts a mod before another whose id differs only in case. Both now say the same: a required mod "is missing" or "does not load".
 - **Android:** the arm64 build of `c2-android`, which turns on `lua`, compiles with no warnings (NDK r30, API 26). Not yet run on a phone.
+
+## 2026-12-13 - Script mods: what one mod can do to the game and to the others
+
+A review of the HD edition's copy of the script API found classes of bugs where a script could hang the game,
+flood its memory or stop other mods. Each was checked in C2RS with a test (`c2-script`'s `tests/hardening.rs`,
+which runs every case on a thread with a time limit, so a hang fails instead of stopping the run).
+
+- **Affected, fixed:**
+  - An `xpcall` handler ran with Lua's hooks off when the watchdog's own error called it, so a looping handler
+    froze the game. The sandbox's `xpcall` skips the mod's handler once the time is up.
+  - A to-be-closed variable's `__close` ran with the hooks off while the watchdog's error unwound it (also when
+    Lua closes a coroutine the watchdog stopped). Chunks that declare `<close>` variables are refused (main file,
+    `require`, `load`); a small scanner skips strings and comments.
+  - A `__gc` runs with the hooks off whenever Lua collects the table: in the game's own calls, in another mod's
+    call, and when the scripts are dropped. `setmetatable` (the prelude's, also behind `class`, `table.copy` and
+    `table.deepcopy`) refuses a metatable with `__gc`.
+  - `json.encode` and `mod.save` had only a depth limit: 25 tables each holding the one before twice are 33
+    million values, built outside Lua's memory in one call the watchdog cannot stop. Writing stops at 16 MB of
+    text, and `json.decode` refuses more than 16 MB.
+  - Printed lines and errors had no length limit (kept outside Lua's memory until logged): cut at 4 KB.
+  - `events.off` and `timer.cancel` took any mod's ids; they take the caller's own only. `events.emit` refuses
+    the game's event names, which let a mod fire a fake `hit` or `kill` at the others.
+  - `mods.reload()` from a main file or `mods_loaded` reloaded every frame without end: ignored while the mods
+    load.
+- **Not affected, with a test that stays:** the game reads event tables, the mod table and its settings raw, so
+  metamethods left on them run nothing outside a call; an error object's `__tostring` runs under the watchdog;
+  the shared handles' metatables (creatures, `world.weather`, `world.wind`) and the string metatable are out of
+  reach. A mod that fills Lua's memory (one limit for all mods) stops the other mods and makes the game's own
+  calls into Lua fail, but as errors the game logs: mlua aborts nothing.
+- **Left as it is:** the shared memory limit means one mod can starve the others; a `mods.reload()` from a later
+  event reloads when the mod asks, as often as it asks.

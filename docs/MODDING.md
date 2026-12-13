@@ -299,6 +299,13 @@ loads, and Play runs those that do. Without a script mod no Lua runs.
 - The 3-second limit counts Lua instructions, so it cannot stop a single long call into Lua's C
   library: a `string.find`, `match`, `gmatch` or `gsub` pattern that backtracks without end on a
   long string freezes the game until it is done. Keep patterns simple on long or untrusted text.
+- So that no mod can hang the game or stop the others: an `xpcall` handler does not run once the
+  3 seconds are up (the error goes on), a metatable cannot have `__gc` and a file cannot declare a
+  `<close>` variable (Lua runs both where the limit cannot stop them; `<const>` is fine),
+  `events.off` and `timer.cancel` stop only the mod's own listeners and timers, `events.emit`
+  fires a mod's own events but not the game's (`hit`, `kill` ...), and `mods.reload()` is ignored
+  while the mods load. A printed line keeps its first 4 KB, and `json.encode`, `mod.save` and
+  `json.decode` stop at 16 MB of text.
 
 How C2RS's rules meet the API:
 - `hunt.rules` and `hunt.balance` change the game's own numbers: `relocateDelay` is the teleport's
