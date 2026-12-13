@@ -10,6 +10,7 @@
 use super::{Menu, PROFILE_RECORD, PROFILE_SAVE};
 use crate::ui::{rect, Canvas, Rect, Rgba, WIDTH};
 use alloc::{format, string::String, vec::Vec};
+use core::cell::{Cell, RefCell};
 use c2_core::dhc::hunt_end::console::Unsaved;
 use c2_core::game::{Hunt, HuntEnd};
 use c2_core::save_file::{self, Disk};
@@ -43,6 +44,11 @@ pub struct Standing {
     /// The failure last logged of each file.
     reported: [Option<String>; 2],
     log: Vec<String>,
+    /// Save diagnostics (`take_diag_log`): kept apart from `log`, which the
+    /// tests and the title read.
+    diag: RefCell<Vec<String>>,
+    /// Where the notice has been drawn since it appeared (`Place`).
+    drawn: Cell<u8>,
     /// The title's line after a hunt, and what it says while unsaved.
     said: Option<(String, String)>,
     /// What came of keeping what waits in a recovery copy.
@@ -55,7 +61,45 @@ struct Copied {
     title: String,
 }
 
+/// Where the notice is drawn, for the diagnostics' once-per-place line.
+#[derive(Clone, Copy)]
+pub enum Place {
+    Tv = 1,
+    GamePad = 2,
+    HuntOverlay = 4,
+}
+
+/// The diagnostics kept between two drains: the log is read every frame of a
+/// hunt, so this only bounds a runaway.
+const DIAG_KEPT: usize = 64;
+
 impl Menu {
+    fn diag(&self, line: String) {
+        let mut kept = self.standing.diag.borrow_mut();
+        if kept.len() < DIAG_KEPT {
+            kept.push(format!("save-diag: {line}"));
+        }
+    }
+
+    /// The diagnostics to log since the last call.
+    pub fn take_diag_log(&mut self) -> Vec<String> {
+        core::mem::take(self.standing.diag.get_mut())
+    }
+
+    /// The notice is being drawn: logged once per place until it goes.
+    pub fn notice_drawn(&self, place: Place) {
+        let seen = self.standing.drawn.get();
+        if seen & place as u8 == 0 {
+            self.standing.drawn.set(seen | place as u8);
+            let at = match place {
+                Place::Tv => "TV menu",
+                Place::GamePad => "GamePad menu",
+                Place::HuntOverlay => "hunt overlay",
+            };
+            self.diag(format!("notice first drawn on the {at}"));
+        }
+    }
+
     /// Reads both files as the app starts (a missing one leaves a new
     /// hunter). One that is there but can't be read is not written over
     /// while the app runs: returns which, by `PROFILE_*`.
@@ -78,17 +122,26 @@ impl Menu {
         if self.standing.unreadable[i] {
             return Err(format!("Could not write {}: it could not be read at start", FILES[i]));
         }
-        if which == PROFILE_SAVE {
-            save_file::store_save(disk, FILES[i], &self.room)?;
+        let stored = if which == PROFILE_SAVE {
+            save_file::store_save(disk, FILES[i], &self.room)
         } else {
-            save_file::store_record(disk, FILES[i], &self.record)?;
-        }
+            save_file::store_record(disk, FILES[i], &self.record)
+        };
+        self.diag(format!(
+            "write {} (waiting {}): {}",
+            FILES[i],
+            self.standing.waiting[i],
+            stored.as_ref().map_or_else(|e| format!("ERR {e}"), |()| String::from("ok"))
+        ));
+        stored?;
         self.standing.waiting[i] = false;
         if self.standing.waiting == [false; 2] {
             self.standing.copy = None;
         }
         if self.standing.failing && self.standing.waiting == [false; 2] {
             self.standing.failing = false;
+            self.standing.drawn.set(0);
+            self.diag(String::from("nothing waits any more: notice cleared"));
             self.full = true;
             if core::mem::take(&mut self.standing.reported) != [None, None] {
                 self.standing.log.push(String::from("the unsaved hunt has been saved"));
@@ -111,6 +164,7 @@ impl Menu {
         let map = format!("AREA{}", hunt.area_no);
         let names: Vec<String> = weapons.iter().map(|&w| String::from(self.weapon_name(w))).collect();
         let weapon = |k: usize| names.get(k).cloned().unwrap_or_default();
+        self.diag(format!("keep_hunt left={left} survival={} kills={kills}", hunt.survival.is_some()));
         let end = HuntEnd { completed: left, map: &map, area: &area, weapon: &weapon, best_score: 0 };
         if let Some(lines) = hunt.take_record(&end) {
             lines.apply(&mut self.record);
@@ -137,6 +191,7 @@ impl Menu {
 
     /// The menu holds something new of this file: no copy has it yet.
     fn changed(&mut self, which: u32) {
+        self.diag(format!("{} marked waiting", FILES[which as usize]));
         self.standing.waiting[which as usize] = true;
         self.standing.copy = None;
     }
@@ -164,6 +219,7 @@ impl Menu {
     /// recovery copy (`c2_core::save_queue::recovery`), once for the same
     /// data. `app`: the app's folder under `wiiu/apps/`.
     pub fn close_profiles(&mut self, disk: &mut dyn Disk, app: &str) {
+        self.diag(format!("close_profiles: waiting {:?}", self.standing.waiting));
         for which in [PROFILE_SAVE, PROFILE_RECORD] {
             if self.standing.waiting[which as usize] {
                 if let Err(why) = self.write_profile(disk, which) {
@@ -217,6 +273,7 @@ impl Menu {
     /// it holds waits.
     pub fn save_profiles(&mut self, disk: &mut dyn Disk) -> u32 {
         let mut failed = 0;
+        self.diag(format!("save_profiles: waiting {:?}", self.standing.waiting));
         for which in [PROFILE_SAVE, PROFILE_RECORD] {
             if let Err(why) = self.write_profile(disk, which) {
                 failed |= 1 << which;
@@ -225,10 +282,12 @@ impl Menu {
                 }
             }
         }
+        self.diag(format!("save_profiles: failed mask {failed:#04b}, notice showing {}", self.standing.failing));
         failed
     }
 
     fn save_failed(&mut self, which: u32, why: String) {
+        self.diag(format!("save_failed {}: {why}", FILES[which as usize]));
         self.full |= !self.standing.failing;
         self.standing.failing = true;
         let reported = &mut self.standing.reported[which as usize];
@@ -244,6 +303,7 @@ impl Menu {
         if !self.standing.failing || !self.standing.clock.due(ms) {
             return false;
         }
+        self.diag(format!("retry due: waiting {:?}", self.standing.waiting));
         for which in [PROFILE_SAVE, PROFILE_RECORD] {
             if self.standing.waiting[which as usize] {
                 if let Err(why) = self.write_profile(disk, which) {
@@ -251,6 +311,7 @@ impl Menu {
                 }
             }
         }
+        self.diag(format!("retry done: notice showing {}", self.standing.failing));
         !self.standing.failing
     }
 
@@ -277,10 +338,11 @@ impl Menu {
     }
 
     /// The notice over a menu page, while a write waits.
-    pub(super) fn draw_save_notice(&self, c: &mut Canvas) {
+    pub(super) fn draw_save_notice(&self, c: &mut Canvas, place: Place) {
         if !self.save_failing() {
             return;
         }
+        self.notice_drawn(place);
         c.fill(NOTICE_BOX, [0, 0, 0, 190]);
         c.text_centered(self.font(), NOTICE_BOX, 18.0, NOTICE_INK, NOTICE);
     }

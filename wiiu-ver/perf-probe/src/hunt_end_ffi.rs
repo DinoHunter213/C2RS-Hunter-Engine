@@ -21,6 +21,7 @@ pub extern "C" fn c2_profile_load(ui: *mut core::ffi::c_void) -> u32 {
 #[no_mangle]
 pub extern "C" fn c2_profile_save(ui: *mut core::ffi::c_void) -> u32 {
     let m = menu_ref(ui);
+    super::sd_disk::diag("save-diag: c2_profile_save called");
     let failed = m.save_profiles(&mut SdDisk);
     log_saves(m);
     failed
@@ -46,7 +47,7 @@ fn app_folder() -> String {
 
 /// What the hunter's files have to say, to the console's log.
 fn log_saves(m: &mut Menu) {
-    for line in m.take_save_log() {
+    for line in m.take_save_log().into_iter().chain(m.take_diag_log()) {
         // main.c's lines are short: a long reason takes several.
         for part in line.as_bytes().chunks(150) {
             unsafe { super::c2_checkpoint(part.as_ptr(), part.len()) };

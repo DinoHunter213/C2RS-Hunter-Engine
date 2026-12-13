@@ -395,3 +395,94 @@ fn a_copys_folders_are_made_one_at_a_time() {
     );
     assert_eq!(made("recovery/"), ["recovery"]);
 }
+
+/// A card that takes the writes but refuses the rename: the hunt is not
+/// saved, the notice shows, and the diagnostics say which step failed.
+#[test]
+fn a_card_that_fails_only_on_rename_is_a_failed_save() {
+    let (mut menu, mut card) = (Menu::new(font()), Card::default());
+    card.no_rename = true;
+    left(&mut menu, 40);
+    assert_eq!(menu.save_profiles(&mut card), 0b11);
+    assert!(menu.save_failing());
+    let diag = menu.take_diag_log().join("\n");
+    for want in [
+        "keep_hunt left=true",
+        "trophy00.sav marked waiting",
+        "save_profiles: waiting [true, true]",
+        "save_failed trophy00.sav: Could not write trophy00.sav: SD card error -6",
+        "save_profiles: failed mask 0b11, notice showing true",
+    ] {
+        assert!(diag.contains(want), "{want}\n{diag}");
+    }
+    card.no_rename = false;
+    assert!(menu.retry_profiles(&mut card, RETRY_MS));
+    assert!(!menu.save_failing());
+    let diag = menu.take_diag_log().join("\n");
+    assert!(
+        diag.contains("retry due") && diag.contains("notice cleared"),
+        "{diag}"
+    );
+}
+
+/// Only the existence check failing is a failed save too, not a silent one.
+#[test]
+fn a_card_that_fails_only_on_exists_is_a_failed_save() {
+    let (mut menu, mut card) = (Menu::new(font()), Card::default());
+    card.no_exists = true;
+    left(&mut menu, 40);
+    assert_ne!(menu.save_profiles(&mut card), 0);
+    assert!(menu.save_failing());
+    assert_eq!(score(&card), None);
+}
+
+/// The notice is logged once per place, however often it is drawn, and
+/// again after it has gone and returned; the GamePad's corner shows it.
+#[test]
+fn the_notice_is_logged_once_per_surface_and_the_gamepad_shows_it() {
+    let (mut menu, mut card) = (Menu::new(font()), Card::default());
+    menu.load_settings("dhc_terminal=0\nhints=1\n");
+    let draw = |menu: &Menu, surface| {
+        let mut px = vec![0u8; 1280 * 720 * 4];
+        menu.draw(&mut ui::Canvas::new(&mut px, 1280, 1280, 720), surface);
+        px
+    };
+    let corner = |px: &[u8]| -> Vec<u8> {
+        (0..28)
+            .flat_map(|y| px[(y * 1280 + 980) * 4..(y + 1) * 1280 * 4].to_vec())
+            .collect()
+    };
+    menu.open_title();
+    let clean = draw(&menu, menu::Surface::GamePad);
+    card.full = true;
+    left(&mut menu, 40);
+    menu.save_profiles(&mut card);
+    menu.take_diag_log();
+    menu.open_title();
+    menu.notice = None;
+    for _ in 0..3 {
+        let shown = draw(&menu, menu::Surface::GamePad);
+        assert_ne!(corner(&clean), corner(&shown));
+    }
+    draw(&menu, menu::Surface::Tv);
+    let drawn: Vec<_> = menu.take_diag_log();
+    assert_eq!(
+        drawn,
+        [
+            "save-diag: notice first drawn on the GamePad menu",
+            "save-diag: notice first drawn on the TV menu"
+        ]
+    );
+    card.full = false;
+    menu.retry_profiles(&mut card, RETRY_MS);
+    menu.take_diag_log();
+    card.full = true;
+    left(&mut menu, 50);
+    menu.save_profiles(&mut card);
+    menu.take_diag_log();
+    draw(&menu, menu::Surface::Tv);
+    assert_eq!(
+        menu.take_diag_log(),
+        ["save-diag: notice first drawn on the TV menu"]
+    );
+}

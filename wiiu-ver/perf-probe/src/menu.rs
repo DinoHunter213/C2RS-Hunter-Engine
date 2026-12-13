@@ -1497,7 +1497,7 @@ impl Menu {
             c.frame(r, 3.0, t.gold);
             c.text_centered(&self.font, r, 36.0, t.gold, what);
         }
-        self.draw_save_notice(c);
+        self.draw_save_notice(c, if matches!(surface, Surface::GamePad) { profile::Place::GamePad } else { profile::Place::Tv });
     }
 
     fn shadowed(&self, c: &mut Canvas, x: f32, y: f32, size: f32, col: Rgba, s: &str) -> f32 {

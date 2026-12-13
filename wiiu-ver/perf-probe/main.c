@@ -358,6 +358,10 @@ static FSClient client;
 static char app_folder[64] = "carnivores-probe";
 /* 1: running from a .wuhb with install.txt; 0: a plain .rpx. */
 static uint32_t app_bundled;
+#ifndef C2_BUILD_ID
+#define C2_BUILD_ID "unknown"
+#endif
+static void save_diag(const char *name, const char *call, long status, const char *detail);
 static int app_path(char *out, size_t n, const char *name) {
     /* "card:PATH" (recovery copies, menu_profile.rs) is from the card's root. */
     if (!strncmp(name, "card:", 5)) return snprintf(out, n, "%s/%s", WHBGetSdCardMountPath(), name + 5) < (int)n;
@@ -411,7 +415,9 @@ int32_t c2_sd_rename(const char *from, size_t from_len, const char *to, size_t t
     char a[256], b[256]; FSCmdBlock cmd;
     if (!sd_relative(a, sizeof(a), from, from_len) || !sd_relative(b, sizeof(b), to, to_len)) return -1002;
     FSInitCmdBlock(&cmd);
-    return (int32_t)FSRename(&client, &cmd, a, b, FS_ERROR_FLAG_ALL);
+    FSStatus s = FSRename(&client, &cmd, a, b, FS_ERROR_FLAG_ALL);
+    save_diag(b, "rename-to", s, "");
+    return (int32_t)s;
 }
 const char *c2_app_folder(void) { return app_folder; }
 /* 0: the folder was made, or its name is taken (sd_disk.rs makes parents first). */
@@ -426,7 +432,9 @@ int32_t c2_sd_remove(const char *path, size_t len) {
     char full[256]; FSCmdBlock cmd;
     if (!sd_relative(full, sizeof(full), path, len)) return -1002;
     FSInitCmdBlock(&cmd);
-    return (int32_t)FSRemove(&client, &cmd, full, FS_ERROR_FLAG_ALL);
+    FSStatus s = FSRemove(&client, &cmd, full, FS_ERROR_FLAG_ALL);
+    save_diag(full, "remove", s, "");
+    return (int32_t)s;
 }
 int32_t c2_sd_load(const char *path, size_t len, uint8_t *out, uint32_t size) {
     static uint8_t bounce[128 * 1024] __attribute__((aligned(64)));
@@ -779,6 +787,14 @@ static int run_menu(void *ui, int death, uint32_t shots, uint32_t kills) {
     menu_left_for_pc = action == MENU_FROM_PC;
     return action == MENU_HUNT;
 }
+/* Save diagnostics: one line per file-system call of a save, the raw status
+ * and the file's own name only. */
+static void save_diag(const char *name, const char *call, long status, const char *detail) {
+    const char *leaf = strrchr(name, '/');
+    char line[160];
+    snprintf(line, sizeof(line), "save-diag: fs %s %s = %ld%s", call, leaf ? leaf + 1 : name, status, detail);
+    lifecycle_checkpoint(line);
+}
 static int32_t save_file(const char *name, const void *data, uint32_t len) {
     char path[256]; FSCmdBlock cmd; FSFileHandle file;
     if (!app_path(path, sizeof(path), name)) return -1002;
@@ -787,10 +803,15 @@ static int32_t save_file(const char *name, const void *data, uint32_t len) {
     memcpy(buffer, data, len);
     FSInitCmdBlock(&cmd);
     FSStatus s = FSOpenFile(&client, &cmd, path, "w", &file, FS_ERROR_FLAG_ALL);
+    save_diag(name, "open", s, "");
     if (s == FS_STATUS_OK) {
         FSStatus wrote = FSWriteFile(&client, &cmd, buffer, 1, len, file, 0, FS_ERROR_FLAG_ALL);
+        char detail[48]; snprintf(detail, sizeof(detail), " (%lu requested)", (unsigned long)len);
+        save_diag(name, "write", wrote, detail);
         FSStatus flushed = FSFlushFile(&client, &cmd, file, FS_ERROR_FLAG_ALL);
+        save_diag(name, "flush", flushed, "");
         FSStatus closed = FSCloseFile(&client, &cmd, file, FS_ERROR_FLAG_ALL);
+        save_diag(name, "close", closed, "");
         s = wrote != (FSStatus)len ? -1001 : flushed != FS_STATUS_OK ? flushed : closed;
     }
     free(buffer);
@@ -806,6 +827,7 @@ int32_t c2_sd_write(const char *path, size_t len, const uint8_t *data, uint32_t 
 /* The hunter's save and record, as the menu holds them, to the SD card:
  * each written beside the file and renamed into place (menu_profile.rs). */
 static void save_profile(void *ui) {
+    lifecycle_checkpoint("save-diag: save_profile entered");
     uint32_t failed = c2_profile_save(ui);
     for (uint32_t which = 0; which < 2; ++which) {
         char checkpoint[96];
@@ -944,7 +966,7 @@ end_load:
     startup_checkpoint(sim ? "Hunt loading complete; releasing SD client" : "Session loading/menu ended without a hunt; releasing SD client");
     /* The card goes with this session (a hunt's goes after it, through
      * c2_hunt_screens_close): a save still waiting is written or copied. */
-    if (!sim && added) c2_profile_close(ui);
+    if (!sim && added) { lifecycle_checkpoint("save-diag: session release: c2_profile_close"); c2_profile_close(ui); }
     lifecycle_checkpoint("end_load: closing startup trace");
     startup_trace_close();
     lifecycle_checkpoint("end_load: startup trace closed");
@@ -1436,6 +1458,7 @@ end_load:
             if (screen != SCREEN_NONE) tele_pick = 0;
             if (screen == SCREEN_STILL && was != SCREEN_STILL) audio_silence(1);
             if (screen == SCREEN_MAIN_MENU) {
+                lifecycle_checkpoint("save-diag: DHC OS screens path to the title: save_profile not called here");
                 GX2DrawDone();
                 audio_silence(1);
                 session_result = HUNT_MAIN_MENU;
@@ -1448,6 +1471,7 @@ end_load:
             if (outcome == 1) {
                 GX2DrawDone();
                 audio_silence(1);
+                lifecycle_checkpoint("save-diag: leave path: hunt left, finishing and saving");
                 c2_hunt_finish(sim, ui, 1);
                 save_profile(ui);
                 session_result = HUNT_MAIN_MENU;
@@ -1459,6 +1483,7 @@ end_load:
                 if (screen == SCREEN_RESTART) {
                     audio_silence(0);
                 } else {
+                    lifecycle_checkpoint("save-diag: death/restart path: finishing and saving");
                     c2_hunt_finish(sim, ui, 0);
                     save_profile(ui);
                 }
@@ -1965,7 +1990,7 @@ end_load:
     lifecycle_checkpoint("cleanup: graphics shutdown complete; controllers/simulation free begin");
     if (sim) KPADShutdown();
     /* A save still waiting is tried once more, else kept in a recovery copy. */
-    if (sim) c2_hunt_screens_close(sim, ui);
+    if (sim) { lifecycle_checkpoint("save-diag: cleanup: c2_hunt_screens_close"); c2_hunt_screens_close(sim, ui); }
     c2_move_destroy(sim);
     lifecycle_checkpoint("cleanup: simulation freed; closing trace and releasing SD next");
     lifecycle_trace_close();

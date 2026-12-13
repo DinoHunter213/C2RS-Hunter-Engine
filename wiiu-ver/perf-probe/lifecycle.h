@@ -15,14 +15,34 @@ static uint32_t lifecycle_home_denied(void *context) {
     lifecycle_exiting = 1;
     return 0;
 }
+/* Lines the log file has not taken yet (the card refused the write, e.g. its
+ * lock switch is on): the last LIFECYCLE_KEPT are kept and written, oldest
+ * first, with the next line that goes through. If the card stays read-only
+ * they never reach the file: the open log's own handle may not survive it. */
+#define LIFECYCLE_KEPT 64
+static char lifecycle_kept[LIFECYCLE_KEPT][192];
+static unsigned lifecycle_kept_first, lifecycle_kept_count;
 static void lifecycle_checkpoint(const char *message) {
     OSReport("C2 lifecycle: %s\n", message);
     if (!lifecycle_log_open) return;
-    char line[192] __attribute__((aligned(64)));
-    int n = snprintf(line, sizeof(line), "%s\n", message);
-    if (n <= 0 || n >= (int)sizeof(line)) return;
-    FSStatus wrote = FSWriteFile(&client, &lifecycle_cmd, line, 1, n, lifecycle_file, 0, FS_ERROR_FLAG_NONE);
-    if (wrote == n) FSFlushFile(&client, &lifecycle_cmd, lifecycle_file, FS_ERROR_FLAG_NONE);
+    if (lifecycle_kept_count == LIFECYCLE_KEPT) { /* full: the oldest goes */
+        lifecycle_kept_first = (lifecycle_kept_first + 1) % LIFECYCLE_KEPT;
+        --lifecycle_kept_count;
+    }
+    char *slot = lifecycle_kept[(lifecycle_kept_first + lifecycle_kept_count++) % LIFECYCLE_KEPT];
+    int n = snprintf(slot, sizeof(lifecycle_kept[0]), "%s\n", message);
+    if (n <= 0 || n >= (int)sizeof(lifecycle_kept[0])) { --lifecycle_kept_count; return; }
+    while (lifecycle_kept_count) {
+        char line[192] __attribute__((aligned(64)));
+        char *head = lifecycle_kept[lifecycle_kept_first];
+        int len = (int)strlen(head);
+        memcpy(line, head, (size_t)len + 1);
+        FSStatus wrote = FSWriteFile(&client, &lifecycle_cmd, line, 1, len, lifecycle_file, 0, FS_ERROR_FLAG_NONE);
+        if (wrote != len) break;
+        FSFlushFile(&client, &lifecycle_cmd, lifecycle_file, FS_ERROR_FLAG_NONE);
+        lifecycle_kept_first = (lifecycle_kept_first + 1) % LIFECYCLE_KEPT;
+        --lifecycle_kept_count;
+    }
 }
 static void lifecycle_trace_open(void) {
     if (!logging_enabled || lifecycle_log_open) return;
@@ -32,6 +52,7 @@ static void lifecycle_trace_open(void) {
     FSInitCmdBlock(&lifecycle_cmd);
     lifecycle_log_open = FSOpenFile(&client, &lifecycle_cmd, path, "w", &lifecycle_file, FS_ERROR_FLAG_NONE) == FS_STATUS_OK;
     lifecycle_checkpoint("trace v1 open; ProcUI shutdown deferred until cleanup");
+    lifecycle_checkpoint("build " C2_BUILD_ID);
 }
 static void lifecycle_trace_close(void) {
     if (lifecycle_log_open) FSCloseFile(&client, &lifecycle_cmd, lifecycle_file, FS_ERROR_FLAG_NONE);

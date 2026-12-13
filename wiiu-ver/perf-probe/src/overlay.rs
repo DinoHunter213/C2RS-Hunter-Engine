@@ -295,6 +295,7 @@ impl Overlay {
         let font = menu.font();
         match region {
             NOTICE_REGION => {
+                menu.notice_drawn(crate::menu::profile::Place::HuntOverlay);
                 c.fill(r, BOX);
                 c.text_centered(font, r, 18.0, AMBER, &lines[0]);
             }

@@ -106,6 +106,9 @@ struct Card {
     /// Nor can names starting so be written.
     refused: &'static str,
     also_refused: &'static str,
+    /// Renames and existence checks fail (a card that takes writes only).
+    no_rename: bool,
+    no_exists: bool,
 }
 
 impl Card {
@@ -125,6 +128,9 @@ impl Disk for Card {
         Ok(self.get(path).map(<[u8]>::to_vec))
     }
     fn exists(&mut self, path: &str) -> Result<bool, String> {
+        if self.no_exists {
+            return Err("SD card error -5".into());
+        }
         Ok(self.get(path).is_some())
     }
     fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -137,6 +143,9 @@ impl Disk for Card {
         Ok(())
     }
     fn rename(&mut self, from: &str, to: &str) -> Result<(), String> {
+        if self.no_rename {
+            return Err("SD card error -6".into());
+        }
         assert!(self.get(to).is_none(), "renamed over {to}");
         let f = self.files.iter_mut().find(|f| f.0 == from).ok_or("none")?;
         f.0 = to.into();
