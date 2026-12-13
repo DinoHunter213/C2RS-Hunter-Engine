@@ -30,6 +30,18 @@ pub(crate) fn within(v: f64, lo: f64, hi: f64) -> f64 {
     }
 }
 
+/// Field `k` of the table `t` given to `what` (`c.skid`): `None` when it is
+/// not set, an error when it is not a finite number.
+pub(crate) fn finite_field(lua: &Lua, t: &Table, what: &str, k: &str) -> mlua::Result<Option<f64>> {
+    match t.get::<Option<f64>>(k)? {
+        Some(v) if !v.is_finite() => Err(script_error(
+            lua,
+            format!("{what}'s {k} takes a finite number"),
+        )),
+        v => Ok(v),
+    }
+}
+
 pub(crate) fn install(lua: &Lua, sh: &Rc<Shared>, env: &Table) -> mlua::Result<()> {
     env.raw_set("player", player(lua, sh)?)?;
     env.raw_set("world", world(lua, sh)?)?;
@@ -1041,13 +1053,7 @@ impl UserData for CreatureRef {
                     "skid" => match &value {
                         Value::Table(t) => {
                             let get = |k: &str, was: f64| -> mlua::Result<f64> {
-                                match t.get::<Option<f64>>(k)? {
-                                    Some(v) if !v.is_finite() => Err(script_error(
-                                        lua,
-                                        format!("c.skid's {k} takes a finite number"),
-                                    )),
-                                    v => Ok(v.unwrap_or(was)),
-                                }
+                                Ok(finite_field(lua, t, "c.skid", k)?.unwrap_or(was))
                             };
                             // x and z are a direction (c2-core's slidex,
                             // slidez): each within -1 to 1.

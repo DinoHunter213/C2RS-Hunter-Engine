@@ -896,7 +896,9 @@ fn huge_values_stay_in_the_games_range() {
               sp.health = 1e10
               sp.scaleMin = 1e7
               sp.scaleRange = 1e7
-              sp.killCamera = {height = 1e300, distance = -5, waterHeight = 0/0}
+              sp.killCamera = {height = 1e300, distance = -5}
+              print(pcall(function() sp.killCamera = {waterHeight = 0/0} end))
+              print(pcall(function() sp.killCamera = {distance = -math.huge} end))
               print(pcall(hunt.balance, "SCORE_BONUS_NO_RADAR", 0/0))
               print(pcall(hunt.balance, "SCORE_BONUS_NO_RADAR", math.huge))
             end)
@@ -915,12 +917,12 @@ fn huge_values_stay_in_the_games_range() {
             "0 Health(1000000.0)",
             "0 ScaleMin(100.0)",
             "0 ScaleRange(100.0)",
-            "0 KillCamera(Some(KillCamera { height: 20000.0, distance: 0.0, water_height: 0.0, \
+            "0 KillCamera(Some(KillCamera { height: 20000.0, distance: 0.0, water_height: 20000.0, \
              water_distance: 0.0, water_depth: 0.0 }))"
         ]
     );
     let t = texts(&rt.take_lines());
-    assert_eq!(t.len(), 2, "{t:?}");
+    assert_eq!(t.len(), 4, "{t:?}");
     for line in &t {
         assert!(
             line.starts_with("false") && line.contains("finite"),
