@@ -25,6 +25,7 @@ pub(super) fn launcher() -> Launcher {
             apk_ui_for: None,
             storage: Default::default(),
             lan: Default::default(),
+            scripts: None,
         },
         job: Default::default(),
     }
@@ -485,4 +486,30 @@ mod play_vanilla {
         assert!(app.cfg.dhc_recommended.is_empty());
         assert!(!app.busy());
     }
+}
+
+#[test]
+fn settings_lay_out_the_script_mods_as_last_read() {
+    use crate::scripts::ScriptEntry;
+    let mut app = launcher();
+    let entry = |name: &str, version: &str, problem: Option<&str>| ScriptEntry {
+        dir: PathBuf::from(name),
+        name: name.into(),
+        version: version.into(),
+        problem: problem.map(str::to_string),
+    };
+    let mods = vec![
+        entry("a", "1.0", None),
+        entry(
+            "b",
+            "",
+            Some("needs script API 2; this game has script API 1"),
+        ),
+    ];
+    app.ui.scripts = Some(mods.clone());
+    let ctx = egui::Context::default();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.script_mods_ui(ui));
+    out.textures_delta.clear();
+    // Not read again each frame.
+    assert_eq!(app.ui.scripts, Some(mods));
 }

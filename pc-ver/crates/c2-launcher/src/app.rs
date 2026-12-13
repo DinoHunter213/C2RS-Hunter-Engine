@@ -107,6 +107,8 @@ struct View {
     storage: storage::Storage,
     /// Sending console builds over the local network; off at start.
     lan: crate::lan::Share,
+    /// The script mods as Settings last read them.
+    scripts: Option<Vec<crate::scripts::ScriptEntry>>,
 }
 
 /// The egui style for the chosen look: colours, square or rounded frames,
@@ -298,6 +300,7 @@ impl Launcher {
             apk_ui_for: None,
             storage: Default::default(),
             lan: Default::default(),
+            scripts: None,
         };
         Self {
             cfg,

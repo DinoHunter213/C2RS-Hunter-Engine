@@ -259,7 +259,9 @@ functions and events). A script mod is a folder with `main.lua` and usually a `m
 cargo run --release -p c2-pc --features lua -- play GAME --script-mod MY_MOD   # repeat for more
 ```
 `c2-pc hunt GAME/HUNTDAT/AREAS/AREA1.MAP --script-mod MY_MOD` starts a hunt on that map at once, to
-try a mod quickly. On Android, put each script mod's folder in `scripts/`, beside `addons/`. Without a
+try a mod quickly. On Android, put each script mod's folder in `scripts/`, beside `addons/`. With the
+launcher on the PC, put it in `scripts/` in the data folder (`~/.local/share/c2rs/scripts`,
+`%APPDATA%\c2rs\scripts`): Settings shows whether each loads, and Play runs those that do. Without a
 script mod no Lua runs.
 
 - Each mod has its own globals and its own copies of the API tables. There is no `io`; `os` has only
