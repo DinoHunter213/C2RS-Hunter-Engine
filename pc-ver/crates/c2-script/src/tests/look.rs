@@ -186,6 +186,38 @@ fn a_folder_or_a_large_file_in_one_mod_does_not_hide_anothers_sound() {
 }
 
 #[test]
+fn each_mods_folder_is_listed_once_for_its_sounds() {
+    let s = Scratch::new("sound-index");
+    let main = r#"
+        on("hunt_start", function()
+          local played = 0
+          for i = 1, 300 do
+            if sound.play("missing" .. i .. ".wav") then played = played + 1 end
+          end
+          print(played, sound.play("deep.wav"), sound.play("Deep.wav"))
+        end)
+    "#;
+    let wav = "RIFF....WAVE";
+    let a = s.add_mod("a", &[("main.lua", main), ("sounds/x.wav", wav)]);
+    let b = s.add_mod("b", &[("main.lua", ""), ("more/deep/deep.wav", wav)]);
+    let c = s.add_mod("c", &[("main.lua", ""), ("y.wav", wav)]);
+    let deep = std::fs::canonicalize(&b.dir)
+        .unwrap()
+        .join("more/deep/deep.wav");
+    let mut rt = runtime(&s, vec![a, b, c]);
+    let mut game = Fake::hunt();
+    rt.start(&mut game);
+    rt.new_hunt(&mut game, 1);
+    rt.hunt_start(&mut game);
+    // 300 names no mod has, one in a subfolder of another mod, and the same
+    // spelt otherwise: each of the three folders listed once.
+    assert_eq!(texts(&rt.take_lines()), ["0 true false"]);
+    assert_eq!(rt.sound_walks(), 3);
+    let paths: Vec<_> = game.sounds.iter().map(|p| p.path.clone()).collect();
+    assert_eq!(paths, [Some(deep)]);
+}
+
+#[test]
 fn a_loop_of_strikes_stays_bounded() {
     // 100,000 strikes, 1,000 a tick for 100 ticks, 3 km away: their
     // thunder comes 8.75 seconds later.

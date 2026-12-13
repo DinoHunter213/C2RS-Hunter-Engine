@@ -6,6 +6,7 @@
 //! then among the game's own sounds. Only files inside a mod's folder are
 //! read, as for `mod.read`.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -42,6 +43,13 @@ const RADIUS: f64 = 8000.0;
 pub(crate) struct SoundFiles {
     /// By mod and name; `None`: no mod has it.
     names: HashMap<(usize, String), Option<PathBuf>>,
+    /// Each mod folder's `.wav` files by name, listed the first time a name
+    /// is looked for in its subfolders ([`wavs_by_name`]). A reload starts
+    /// a new list, as for the rest.
+    folders: HashMap<PathBuf, HashMap<String, Vec<String>>>,
+    /// How many folders were listed.
+    #[cfg(test)]
+    pub(crate) walks: usize,
     files: HashMap<PathBuf, Rc<[u8]>>,
     /// The files in the order they were read, the oldest first out.
     order: VecDeque<PathBuf>,
@@ -54,6 +62,9 @@ impl Default for SoundFiles {
     fn default() -> Self {
         Self {
             names: HashMap::new(),
+            folders: HashMap::new(),
+            #[cfg(test)]
+            walks: 0,
             files: HashMap::new(),
             order: VecDeque::new(),
             bytes: 0,
@@ -63,6 +74,34 @@ impl Default for SoundFiles {
 }
 
 impl SoundFiles {
+    /// `name` in the folder `dir`, its real path: the path itself, or a
+    /// file of that name (spelt the same) in any subfolder. Only a file
+    /// that can be read counts (no folder, nothing over [`MAX_FILE`]), so
+    /// such a one in a mod does not hide the sound in another. The
+    /// subfolders are listed once, and each path found is checked again.
+    fn find(&mut self, dir: &Path, name: &str) -> Option<PathBuf> {
+        let usable =
+            |p: &PathBuf| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
+        if let Some(p) = crate::paths::existing(dir, name).filter(usable) {
+            return Some(p);
+        }
+        let by_name = match self.folders.entry(dir.to_path_buf()) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => {
+                #[cfg(test)]
+                {
+                    self.walks += 1;
+                }
+                e.insert(wavs_by_name(dir))
+            }
+        };
+        by_name
+            .get(name)?
+            .iter()
+            .filter_map(|p| crate::paths::existing(dir, p))
+            .find(usable)
+    }
+
     /// The bytes of the file at the real path `path`, kept unless they are
     /// more than the limit.
     fn read(&mut self, path: &Path) -> Option<Rc<[u8]>> {
@@ -113,8 +152,8 @@ impl Shared {
                         )
                         .collect()
                 };
-                let found = dirs.iter().find_map(|dir| find(dir, name));
                 let mut sounds = self.sounds.borrow_mut();
+                let found = dirs.iter().find_map(|dir| sounds.find(dir, name));
                 if sounds.names.len() >= MAX_NAMES {
                     sounds.names.clear();
                 }
@@ -135,22 +174,18 @@ impl Shared {
     }
 }
 
-/// `name` in the folder `dir`, its real path: the path itself, or a file
-/// of that name in any subfolder. Only a file that can be read counts (no
-/// folder, nothing over [`MAX_FILE`]), so such a one in a mod does not hide
-/// the sound in another.
-fn find(dir: &Path, name: &str) -> Option<PathBuf> {
-    let usable =
-        |p: &PathBuf| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
-    crate::paths::existing(dir, name)
-        .filter(usable)
-        .or_else(|| {
-            crate::paths::list_all(dir)
-                .into_iter()
-                .filter(|p| p.rsplit('/').next() == Some(name))
-                .filter_map(|p| crate::paths::existing(dir, &p))
-                .find(usable)
-        })
+/// The `.wav` files in `dir` and its subfolders by their name, the last
+/// part of their path, with the paths in [`crate::paths::list_all`]'s
+/// order. Only `.wav` names are looked for.
+fn wavs_by_name(dir: &Path) -> HashMap<String, Vec<String>> {
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for p in crate::paths::list_all(dir) {
+        let name = p.rsplit('/').next().unwrap_or_default().to_string();
+        if is_wav(&name) {
+            out.entry(name).or_default().push(p);
+        }
+    }
+    out
 }
 
 fn is_wav(name: &str) -> bool {
@@ -291,14 +326,20 @@ mod tests {
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let big = std::fs::File::create(dir.join("big.wav")).unwrap();
         big.set_len(MAX_FILE + 1).unwrap();
-        assert_eq!(find(&dir, "x.wav"), None);
-        assert_eq!(find(&dir, "big.wav"), None);
-        // One of that name in a subfolder is found past them.
+        let mut files = SoundFiles::default();
+        assert_eq!(files.find(&dir, "x.wav"), None);
+        assert_eq!(files.find(&dir, "big.wav"), None);
+        // One of that name in a subfolder is found past them (in a new
+        // list: the folder was listed before they were there).
         std::fs::write(dir.join("sub/x.wav"), b"RIFF").unwrap();
         std::fs::write(dir.join("sub/big.wav"), b"RIFF").unwrap();
         let real = std::fs::canonicalize(&dir).unwrap();
-        assert_eq!(find(&dir, "x.wav"), Some(real.join("sub/x.wav")));
-        assert_eq!(find(&dir, "big.wav"), Some(real.join("sub/big.wav")));
+        let mut files = SoundFiles::default();
+        assert_eq!(files.find(&dir, "x.wav"), Some(real.join("sub/x.wav")));
+        assert_eq!(files.find(&dir, "big.wav"), Some(real.join("sub/big.wav")));
+        // A path listed is checked again when it is used.
+        std::fs::remove_file(dir.join("sub/x.wav")).unwrap();
+        assert_eq!(files.find(&dir, "x.wav"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
