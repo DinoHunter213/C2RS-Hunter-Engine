@@ -28,7 +28,9 @@ thread_local! {
 }
 
 /// The most bytes of decoded sounds kept between plays: 64 MB, 16 MB on
-/// Android (why: `CLIP_BYTES` in `hunt_view/script_look.rs`).
+/// Android (why: `CLIP_BYTES` in `hunt_view/script_look.rs`). A sound that
+/// decodes to more (an 8-bit file of 16 MB makes 32 MB) is decoded for each
+/// play and not kept.
 const DECODED_BYTES: usize = if cfg!(target_os = "android") {
     16 << 20
 } else {
@@ -39,7 +41,8 @@ const DECODED_BYTES: usize = if cfg!(target_os = "android") {
 type Samples = (Arc<[i16]>, u32, u16);
 
 /// Sounds decoded once, by the file's real path (`None`: not a sound this
-/// edition plays), the oldest first out past the byte limit.
+/// edition plays), the oldest first out past the byte limit. A sound larger
+/// than the limit is not kept.
 struct Decoded {
     by_path: HashMap<PathBuf, Option<Samples>>,
     order: VecDeque<PathBuf>,
@@ -64,6 +67,9 @@ impl Decoded {
         }
         let d = decode();
         let size = d.as_ref().map_or(0, |d| d.0.len() * 2);
+        if size > self.limit {
+            return d;
+        }
         while self.bytes + size > self.limit {
             let Some(old) = self.order.pop_front() else {
                 break;
@@ -717,5 +723,12 @@ mod tests {
         }
         assert_eq!((d.by_path.len(), d.bytes), (2, 80));
         assert!(!d.by_path.contains_key(Path::new("/mods/a/0.wav")));
+        // One larger than the limit is decoded but not kept, and the others
+        // stay.
+        let big = PathBuf::from("/mods/a/big.wav");
+        let bytes = wav(&[9; 51]);
+        assert_eq!(d.get(&big, || decode(&bytes)).map(|s| s.0.len()), Some(51));
+        assert_eq!((d.by_path.len(), d.bytes), (2, 80));
+        assert!(!d.by_path.contains_key(&big));
     }
 }

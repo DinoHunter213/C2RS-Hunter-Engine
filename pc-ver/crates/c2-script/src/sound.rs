@@ -27,6 +27,7 @@ const CACHE_BYTES: usize = if cfg!(target_os = "android") {
 } else {
     64 << 20
 };
+const _: () = assert!(CACHE_BYTES >= MAX_FILE as usize);
 
 /// The most names kept with the file they found; then they are looked up
 /// again.
@@ -62,7 +63,8 @@ impl Default for SoundFiles {
 }
 
 impl SoundFiles {
-    /// The bytes of the file at the real path `path`.
+    /// The bytes of the file at the real path `path`, kept unless they are
+    /// more than the limit.
     fn read(&mut self, path: &Path) -> Option<Rc<[u8]>> {
         if let Some(b) = self.files.get(path) {
             return Some(b.clone());
@@ -72,6 +74,9 @@ impl SoundFiles {
             return None;
         }
         let bytes: Rc<[u8]> = std::fs::read(path).ok()?.into();
+        if bytes.len() > self.limit {
+            return Some(bytes);
+        }
         while self.bytes + bytes.len() > self.limit {
             let Some(old) = self.order.pop_front() else {
                 break;
@@ -269,6 +274,12 @@ mod tests {
         assert!(
             c.files.contains_key(&dir.join("4.wav")) && c.files.contains_key(&dir.join("3.wav"))
         );
+        // One larger than the limit is read but not kept, and the others stay.
+        let big = dir.join("big.wav");
+        std::fs::write(&big, [9; 251]).unwrap();
+        assert_eq!(c.read(&big).map(|b| b.len()), Some(251));
+        assert_eq!((c.files.len(), c.bytes), (2, 200));
+        assert!(!c.files.contains_key(&big));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

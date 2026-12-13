@@ -46,7 +46,8 @@ const CLIP_CACHE: usize = 32;
 /// that is at most 256 MB on a PC and 64 MB on a phone, which has far less
 /// memory for the whole game, its textures and Lua's 128 MB included. 32 MB
 /// still holds about three minutes of the game's 22 kHz sounds; a clip that
-/// falls out is made again when it plays next.
+/// falls out is made again when it plays next, and one larger than the
+/// limit is made for each play and never kept.
 const CLIP_BYTES: usize = if cfg!(target_os = "android") {
     32 << 20
 } else {
@@ -104,7 +105,8 @@ impl ScriptLook {
 }
 
 /// Script sounds' clips by their samples, with their size, the oldest
-/// first out past [`CLIP_CACHE`] clips or `limit` bytes.
+/// first out past [`CLIP_CACHE`] clips or `limit` bytes. A clip larger than
+/// `limit` is not kept.
 struct Clips {
     list: Vec<(Arc<[i16]>, Clip, usize)>,
     bytes: usize,
@@ -128,6 +130,9 @@ impl Clips {
         }
         let c = Clip::from_samples(samples, rate, channels)?;
         let size = samples.len() / usize::from(channels.max(1)) * 8;
+        if size > self.limit {
+            return Some(c);
+        }
         while !self.list.is_empty()
             && (self.list.len() >= CLIP_CACHE || self.bytes + size > self.limit)
         {
@@ -733,6 +738,11 @@ mod tests {
         // One already kept is not made again.
         assert!(c.get(&sounds[2], 22_050, 1).is_some());
         assert_eq!(c.list.len(), 2);
+        // One larger than the limit is made but not kept, and the others stay.
+        let big: Arc<[i16]> = vec![7; 201].into();
+        assert!(c.get(&big, 22_050, 1).is_some());
+        assert_eq!((c.list.len(), c.bytes), (2, 1600));
+        assert!(!c.list.iter().any(|(s, ..)| Arc::ptr_eq(s, &big)));
         // No more than CLIP_CACHE, whatever their size.
         let mut c = Clips::default();
         for i in 0..CLIP_CACHE as i16 + 5 {
