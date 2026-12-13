@@ -119,3 +119,66 @@ fn a_mod_cannot_have_close_variables() {
     );
     assert_eq!(t[2], "1");
 }
+
+#[test]
+fn a_mod_cannot_have_finalizers() {
+    // A finalizer runs with the hooks off, also when the scripts are
+    // dropped: it could hang the game where nothing stops it.
+    let t = run_quick(
+        "gc",
+        r#"local loop = function() while true do end end
+           print(pcall(setmetatable, {}, {__gc = loop}))
+           print(pcall(setmetatable, {}, {__gc = true}))
+           local C = class({__gc = loop})
+           print(pcall(C))
+           local mt = {}
+           local o = setmetatable({}, mt)
+           rawset(mt, "__gc", loop)
+           print(pcall(table.copy, o), pcall(table.deepcopy, o))
+           local P = class()
+           print(getmetatable(P()) == P, getmetatable(setmetatable({}, {__index = P})) ~= nil)"#,
+        |rt, g| {
+            for _ in 0..50 {
+                rt.frame(g, 0.01);
+            }
+        },
+    );
+    assert_eq!(t.len(), 5, "{t:?}");
+    for line in &t[..4] {
+        assert!(
+            line.starts_with("false") && line.contains("__gc is not allowed"),
+            "{t:?}"
+        );
+    }
+    assert_eq!(t[4], "true true");
+}
+
+#[test]
+fn the_game_reads_event_tables_and_the_mod_table_raw() {
+    // A handler that leaves a looping metatable on the event table, the
+    // mod table or its settings: the game reads past it.
+    let t = run_quick(
+        "raw-reads",
+        r#"local loop = {__index = function() while true do end end,
+                       __newindex = function() while true do end end}
+           on("hit", function(e) e.damage = 2 setmetatable(e, loop) end)
+           on("key", function(e) e.cancelled = true setmetatable(e, loop) end)
+           on("frame", function(e) setmetatable(e, loop) end)
+           setmetatable(mod, loop)
+           setmetatable(mod.settings, loop)
+           print("ready")"#,
+        |rt, g| {
+            let mut ev = TickEvent::Hit {
+                creature: 1,
+                weapon: 0,
+                damage: 1.0,
+                mortal: false,
+            };
+            rt.hook(g, &mut ev);
+            assert!(matches!(ev, TickEvent::Hit { damage, .. } if damage == 2.0));
+            assert!(rt.key(g, "A", 4, true));
+            rt.frame(g, 0.01);
+        },
+    );
+    assert_eq!(t, ["ready"]);
+}

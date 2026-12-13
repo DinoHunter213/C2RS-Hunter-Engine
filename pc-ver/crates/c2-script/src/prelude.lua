@@ -5,6 +5,19 @@
 
 local expired = expired
 
+-- A finalizer (`__gc`) runs with Lua's hooks off, where the watchdog cannot
+-- stop it, and also when the game drops the scripts after their last call:
+-- no table of a mod may have one. Lua marks a table for finalizing only when
+-- its metatable has `__gc` as it is set, so checking here is enough. The
+-- helpers below use this one too (`class` copies a parent's `__` fields).
+local rawsetmetatable = setmetatable
+local function setmetatable(t, mt)
+  if type(mt) == "table" and rawget(mt, "__gc") ~= nil then
+    error("setmetatable: a metatable with __gc is not allowed", 2)
+  end
+  return rawsetmetatable(t, mt)
+end
+
 local M, S, T = {}, {}, {}
 
 function M.clamp(v, lo, hi)
@@ -233,5 +246,6 @@ return {
   inspect = inspect,
   pcall = function(f, ...) return rethrow(rawpcall(f, ...)) end,
   xpcall = function(f, h, ...) return rethrow(rawxpcall(f, guarded(h), ...)) end,
+  setmetatable = setmetatable,
   resume = function(co, ...) return rethrow(rawresume(co, ...)) end,
 }
